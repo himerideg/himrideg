@@ -18,7 +18,7 @@
 */
 
 /* Browser key, restricted in Google Cloud to himrideg.com (+ localhost). */
-export const HRG_GOOGLE_MAPS_KEY = "AIzaSyDCnPOtLmYzg4yeIjrE4sOLQy-DhVSG8_M";
+export const HRG_GOOGLE_MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim() || "AIzaSyDCnPOtLmYzg4yeIjrE4sOLQy-DhVSG8_M";
 
 /*
 | V113 ADD-ONLY: map type (Satellite default + Road / Terrain toggle).
@@ -104,7 +104,14 @@ export function hrgInstallGoogleBase(L, map, opts) {
     sync();
   }
 
+  var v106Ro;
   function detach() {
+    if (v106Ro) v106Ro.disconnect();
+    map.off("load", init);
+    const pending = w.__hrgGmapWaiters || [];
+    const index = pending.indexOf(init);
+    if (index >= 0) pending.splice(index, 1);
+    if (gmap) w.google.maps.event.clearInstanceListeners(gmap);
     try {
       map.off("move zoom viewreset", sync);
       map.off("zoomanim", onZoomAnim);
@@ -186,7 +193,7 @@ export function hrgInstallGoogleBase(L, map, opts) {
       /* V106c ADD-ONLY: map shown later (panel opens / tab switch) */
       try {
         if (typeof w.ResizeObserver === "function") {
-          var v106Ro = new w.ResizeObserver(function () {
+          v106Ro = new w.ResizeObserver(function () {
             if (dead || removed) {
               try { v106Ro.disconnect(); } catch (e2) {}
               return;
@@ -209,7 +216,7 @@ export function hrgInstallGoogleBase(L, map, opts) {
     var previous = w.gm_authFailure;
     w.gm_authFailure = function () {
       w.__hrgGmapAuthFailed = true;
-      var list = w.__hrgGmapFailHandlers || [];
+      var list = (w.__hrgGmapFailHandlers || []).slice();
       for (var i = 0; i < list.length; i += 1) {
         try {
           list[i]("auth");
