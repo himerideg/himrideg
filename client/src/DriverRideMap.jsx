@@ -57,6 +57,13 @@ const driverIcon = L.divIcon({
 });
 
 function getCoordinates(value) {
+  const point = value?.type === "Point" ? value : value?.geometry;
+  if (point?.type === "Point" && Array.isArray(point.coordinates)) {
+    const [lng, lat] = point.coordinates;
+    if ([lat, lng].every(n => typeof n === "number" && Number.isFinite(n)) &&
+        Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return [lat, lng];
+    return null;
+  }
   if (!value) {
     return null;
   }
@@ -928,20 +935,7 @@ function DriverRideMap({ ride }) {
             </Marker>
           )}
 
-          {driverPosition && (
-            <Marker
-              position={
-                driverPosition
-              }
-              icon={driverIcon}
-            >
-              <Popup>
-                <strong>
-                  Aapki current location
-                </strong>
-              </Popup>
-            </Marker>
-          )}
+          {/* V104LiveCar owns the single animated marker and popup. */}
 
           {/* V104: Google-style live car */}
           {driverPosition && (
