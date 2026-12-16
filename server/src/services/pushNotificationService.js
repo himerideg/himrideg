@@ -295,6 +295,18 @@ async function sendExpoMessages(messages = []) {
     };
   }
 
+  if (safeMessages.length > 100) {
+    const result = { sent: 0, failed: 0, batches: [] };
+    for (let i = 0; i < safeMessages.length; i += 100) {
+      const batch = safeMessages.slice(i, i + 100);
+      const outcome = await sendExpoMessages(batch);
+      result.sent += outcome.sent;
+      result.failed += batch.length - outcome.sent;
+      result.batches.push(outcome);
+    }
+    return result;
+  }
+
   if (typeof fetch !== "function") {
     return {
       sent: 0,
@@ -309,6 +321,7 @@ async function sendExpoMessages(messages = []) {
         Accept: "application/json",
         "Content-Type": "application/json"
       },
+      signal: AbortSignal.timeout(10000),
       body: JSON.stringify(safeMessages)
     });
 
@@ -319,8 +332,7 @@ async function sendExpoMessages(messages = []) {
     if (!response.ok) {
       console.error(
         "Expo push failed:",
-        response.status,
-        data
+        response.status
       );
 
       return {
@@ -330,10 +342,12 @@ async function sendExpoMessages(messages = []) {
       };
     }
 
-    return {
-      sent: safeMessages.length,
-      data
-    };
+    const tickets = Array.isArray(data?.data) ? data.data : [];
+    const sent = safeMessages.reduce((count, _, i) =>
+      count + (tickets[i]?.status === "ok" ? 1 : 0), 0);
+    const failed = safeMessages.length - sent;
+    if (failed) console.warn("Expo push tickets rejected or missing", { failed, sent });
+    return { sent, failed, data };
   } catch (error) {
     console.error(
       "Expo push error:",
