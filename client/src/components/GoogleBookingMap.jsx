@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import api from "../api";
 import "./google-booking-map.css";
+import { BOOKING_VILLAGES } from "../bookingVillages";
 import { HRG_GOOGLE_MAPS_KEY, HRG_MAP_TYPES, hrgGetMapType, hrgSetMapType } from "../v102GoogleBase";
 
 const PALAMPUR = { lat: 32.1109, lng: 76.5363 };
@@ -117,6 +118,20 @@ export default function GoogleBookingMap({ pickup, dropoff, route = [], customer
     if (!map || status !== "ready") return;
     map.setMapTypeId(type);
   }, [map, status, type]);
+
+  useEffect(() => {
+    if (!map || status !== "ready") return;
+    const g = window.google.maps;
+    const markers = BOOKING_VILLAGES.map((village) => new g.Marker({
+      position: bookingPoint(village), title: village.shortName, clickable: false, zIndex: 1,
+      icon: { path: g.SymbolPath.CIRCLE, scale: 1, fillOpacity: 0, strokeOpacity: 0 },
+      label: { text: village.shortName, className: "hbrVillageLabel", color: "#fff" }
+    }));
+    const refresh = () => markers.forEach((marker) => marker.setMap(map.getZoom() >= 10 ? map : null));
+    const listener = map.addListener("zoom_changed", refresh);
+    refresh();
+    return () => { listener.remove(); markers.forEach((marker) => marker.setMap(null)); };
+  }, [map, status]);
 
   const gps = bookingPoint(customerLocation);
   const gpsLat = gps?.lat, gpsLng = gps?.lng;

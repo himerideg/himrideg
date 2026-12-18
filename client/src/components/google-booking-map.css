@@ -20,3 +20,5 @@
 
 .hbrGpsLegend { display: inline-flex; align-items: center; gap: 5px; }
 .hbrGpsLegend i { width: 11px; height: 11px; border: 2px solid #fff; background: #1779ff; border-radius: 50%; }
+
+.hbrVillageLabel { padding: 2px 5px; background: #172129dc; border: 1px solid #ffffff70; border-radius: 5px; font-weight: 700; }

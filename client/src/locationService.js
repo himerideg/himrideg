@@ -1,4 +1,5 @@
-import api from "./api";
+import api, { isRequestCanceled } from "./api";
+import { bookingVillageMatches, withBookingVillages } from "./bookingVillages";
 
 const locationSearchCache = new Map();
 
@@ -63,6 +64,7 @@ export async function searchLocations(query, options = {}) {
   const cached = locationSearchCache.get(cacheKey);
   if (cached && Date.now() - cached.savedAt < 90000) return cached.results;
 
+  const matches = bookingVillageMatches(text, options);
   const response = await api.get("/maps/autocomplete", {
     params: {
       q: text,
@@ -75,16 +77,21 @@ export async function searchLocations(query, options = {}) {
         : {})
     },
     signal: options.signal
+  }).catch((error) => {
+    if (!matches.length || isRequestCanceled(error) || options.signal?.aborted) throw error;
+    return null;
   });
 
   const rows =
-    response.data?.data?.results ||
-    response.data?.results ||
+    response?.data?.data?.results ||
+    response?.data?.results ||
     [];
 
-  const results = (Array.isArray(rows) ? rows : [])
-    .map(normalizeLocation)
-    .filter(Boolean);
+  const results = withBookingVillages(
+    (Array.isArray(rows) ? rows : []).map(normalizeLocation).filter(Boolean),
+    matches,
+    options.limit
+  );
 
   locationSearchCache.set(cacheKey, { savedAt: Date.now(), results });
   if (locationSearchCache.size > 30) {
