@@ -5,7 +5,7 @@ import React, {
   useState,
 } from "react";
 
-import RideMap from "../RideMap";
+import GoogleBookingMap, { bookingPoint } from "./GoogleBookingMap";
 
 import {
   isRequestCanceled,
@@ -13,6 +13,7 @@ import {
 
 import {
   searchLocations,
+  getRoadRoute,
   getHighAccuracyBrowserLocation,
   reverseLocation
 } from "../locationService";
@@ -49,6 +50,8 @@ function LocationSearchField({
   onChange,
   onCoordinateSelect,
   onMyLocation,
+  onSelectOnMap,
+  mapPickerActive,
   myLocationBusy = false,
   locationMessage = "",
 }) {
@@ -302,6 +305,11 @@ function LocationSearchField({
         </>
       )}
 
+      <button type="button" className="cbrMyLocationButton" aria-pressed={mapPickerActive}
+        onClick={() => { setFocused(false); onSelectOnMap?.(); }}>
+        {type === "pickup" ? "Set pickup on map" : "Set drop on map"}
+      </button>
+
       {focused &&
         String(
           value || ""
@@ -390,7 +398,6 @@ function CustomerBookRide({
   setMapData,
   createBooking,
   activeRide,
-  driverLocation,
 }) {
   const [
     myLocationBusy,
@@ -401,6 +408,34 @@ function CustomerBookRide({
     locationMessage,
     setLocationMessage,
   ] = useState("");
+
+  const [mapPickField, setMapPickField] = useState("");
+  const mapPickVersion = useRef(0);
+  const mapRef = useRef(null);
+  const cancelMapPick = () => { mapPickVersion.current += 1; setMapPickField(""); };
+  const beginMapPick = (field) => {
+    cancelMapPick();
+    setMapPickField(field);
+    mapRef.current?.scrollIntoView({ block: "nearest" });
+  };
+  const a = bookingPoint(mapData?.pickup), b = bookingPoint(mapData?.drop);
+  const aLat = a?.lat, aLng = a?.lng, bLat = b?.lat, bLng = b?.lng;
+  useEffect(() => {
+    if (!open) { setMapPickField(""); return; }
+    return () => { mapPickVersion.current += 1; };
+  }, [open]);
+  useEffect(() => {
+    if (!open || aLat == null || bLat == null) return;
+    const controller = new AbortController();
+    setMapData((current) => ({ ...current, distance: 0, duration: 0, routeCoordinates: [] }));
+    getRoadRoute([aLat, aLng], [bLat, bLng], { signal: controller.signal }).then((result) => {
+      if (!controller.signal.aborted) setMapData((current) => ({
+        ...current, distance: Number(result.distanceKm.toFixed(1)), duration: Number(result.durationMinutes.toFixed(1)),
+        routeCoordinates: result.coordinates, routeProvider: result.provider
+      }));
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [open, aLat, aLng, bLat, bLng, setMapData]);
 
   if (!open) {
     return null;
@@ -417,34 +452,25 @@ function CustomerBookRide({
     );
   };
 
-  const handleAddressChange = (
-    data = {}
-  ) => {
-    setBooking(
-      (current) => ({
-        ...current,
-
-        ...(data.pickup !==
-        undefined
-          ? {
-              pickup:
-                data.pickup,
-            }
-          : {}),
-
-        ...(data.dropoff !==
-        undefined
-          ? {
-              dropoff:
-                data.dropoff,
-            }
-          : {}),
-      })
-    );
+  const selectMapPoint = async (field, point) => {
+    const version = ++mapPickVersion.current;
+    let location;
+    try { location = await reverseLocation(point.lat, point.lng); } catch { /* preserve the clicked coordinates */ }
+    if (version !== mapPickVersion.current) return;
+    const address = location?.address || `${point.lat.toFixed(6)}, ${point.lng.toFixed(6)}`;
+    changeBooking({ [field === "pickup" ? "pickup" : "dropoff"]: address });
+    setMapData((current) => ({
+      ...current, [field]: [point.lat, point.lng], distance: 0, duration: 0, routeCoordinates: [],
+      ...(field === "pickup" ? {
+        v106PickupRiderText: address, v106PickupDriverAddress: address, pickupAccuracy: null
+      } : {})
+    }));
+    cancelMapPick();
   };
 
   const useMyLocation =
     async () => {
+      cancelMapPick();
       setMyLocationBusy(true);
       setLocationMessage(
         "High-accuracy GPS location li ja rahi hai…"
@@ -588,6 +614,8 @@ function CustomerBookRide({
             <LocationSearchField
               label="Pickup Location"
               type="pickup"
+              onSelectOnMap={() => beginMapPick("pickup")}
+              mapPickerActive={mapPickField === "pickup"}
               value={
                 booking.pickup
               }
@@ -595,6 +623,7 @@ function CustomerBookRide({
               onChange={(
                 pickup
               ) => {
+                cancelMapPick();
                 changeBooking({
                   pickup,
                 });
@@ -603,6 +632,9 @@ function CustomerBookRide({
                   (current) => ({
                     ...current,
                     pickup: null,
+                    pickupAccuracy: null,
+                    v106PickupRiderText: "",
+                    v106PickupDriverAddress: "",
                     distance: 0,
                     duration: 0,
                     routeCoordinates: [],
@@ -634,6 +666,8 @@ function CustomerBookRide({
             <LocationSearchField
               label="Drop Location"
               type="drop"
+              onSelectOnMap={() => beginMapPick("drop")}
+              mapPickerActive={mapPickField === "drop"}
               value={
                 booking.dropoff
               }
@@ -641,6 +675,7 @@ function CustomerBookRide({
               onChange={(
                 dropoff
               ) => {
+                cancelMapPick();
                 changeBooking({
                   dropoff,
                 });
@@ -1067,29 +1102,15 @@ function CustomerBookRide({
             </button>
           </form>
 
-          <div className="cvBookingMap">
-            <RideMap
-              onLocationChange={
-                setMapData
-              }
-              onAddressChange={
-                handleAddressChange
-              }
-              pickupAddress={
-                booking.pickup
-              }
-              dropAddress={
-                booking.dropoff
-              }
-              pickupCoordinates={
-                mapData.pickup
-              }
-              dropCoordinates={
-                mapData.drop
-              }
-              driverLocation={
-                driverLocation
-              }
+          <div ref={mapRef} className="cvBookingMap">
+            <GoogleBookingMap
+              pickup={mapData.pickup}
+              dropoff={mapData.drop}
+              route={mapData.routeCoordinates || []}
+              pickField={mapPickField}
+              onPick={selectMapPoint}
+              onCancel={cancelMapPick}
+              onMyLocation={useMyLocation}
             />
           </div>
         </div>

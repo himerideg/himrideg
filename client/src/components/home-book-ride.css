@@ -387,3 +387,5 @@
 .hbrMap .leaflet-tile-pane {
   filter: saturate(1.05) contrast(1.03);
 }
+
+.hbrMapPickButton { margin-top: 4px; }

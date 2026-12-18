@@ -57,8 +57,6 @@ if (!source.includes(marker)) {
     ["Vehicle type{\" \"}", "{hi ? \"वाहन का प्रकार\" : \"Vehicle type\"}{\" \"}", "vehicle type label"],
     ["Search Ride", "{hi ? \"यात्रा खोजें\" : \"Search Ride\"}", "search ride"],
     ["🔒 Login or sign up ke\n            baad yahi booking continue\n            hogi.", "{hi\n              ? \"🔒 लॉगिन या खाता बनाने के बाद यही बुकिंग आगे जारी रहेगी।\"\n              : \"🔒 This booking will continue after you log in or sign up.\"}", "login note"],
-    [">\n                      Pickup\n                    </strong>", ">\n                      {hi ? \"यात्रा शुरू\" : \"Pickup\"}\n                    </strong>", "pickup map popup"],
-    [">\n                      Drop\n                    </strong>", ">\n                      {hi ? \"गंतव्य\" : \"Drop\"}\n                    </strong>", "drop map popup"],
     ["<span>\n                Pickup\n              </span>", "<span>\n                {hi ? \"यात्रा शुरू\" : \"Pickup\"}\n              </span>", "summary pickup"],
     ["\"Select pickup\"", "hi ? \"शुरुआती स्थान चुनें\" : \"Select pickup\"", "summary pickup empty"],
     ["<span>\n                Drop\n              </span>", "<span>\n                {hi ? \"गंतव्य\" : \"Drop\"}\n              </span>", "summary drop"],

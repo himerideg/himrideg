@@ -6,19 +6,8 @@ import React, {
   useState,
 } from "react";
 
-import {
-  MapContainer,
-  Marker,
-  Polyline,
-  Popup,
-  TileLayer,
-  useMap,
-} from "react-leaflet";
-
-import L from "leaflet";
-
-import "leaflet/dist/leaflet.css";
 import "./home-book-ride.css";
+import GoogleBookingMap from "./GoogleBookingMap";
 
 import {
   isRequestCanceled,
@@ -30,94 +19,6 @@ import {
   getHighAccuracyBrowserLocation,
   reverseLocation
 } from "../locationService";
-// V102 ADD-ONLY: Google map base layer
-import V102GoogleBaseLayer from "./V102GoogleBaseLayer";
-// V113 ADD-ONLY: Satellite / Road / Terrain toggle
-import V113NavMap from "./V113NavMap";
-// V106 ADD-ONLY: Ola/Uber style pickup pin + nearby cars
-import V106PickupPin from "./V106PickupPin";
-import V106NearbyCars from "./V106NearbyCars";
-
-/*
-|--------------------------------------------------------------------------
-| Default Map Location
-|--------------------------------------------------------------------------
-*/
-
-const PALAMPUR_CENTER = [
-  32.1109,
-  76.5363,
-];
-
-/*
-|--------------------------------------------------------------------------
-| Map Marker
-|--------------------------------------------------------------------------
-*/
-
-function createPin(color) {
-  return L.divIcon({
-    className: "",
-
-    html: `
-      <span
-        class="hbrPin"
-        style="background:${color}"
-      ></span>
-    `,
-
-    iconSize: [28, 38],
-    iconAnchor: [14, 36],
-  });
-}
-
-const pickupIcon =
-  createPin("#22c55e");
-
-const dropIcon =
-  createPin("#ef4444");
-
-/*
-|--------------------------------------------------------------------------
-| Fit Map According To Selected Locations
-|--------------------------------------------------------------------------
-*/
-
-function FitRoute({ points }) {
-  const map = useMap();
-
-  useEffect(() => {
-    /* V106: centre pin is driving the map, do not jump/zoom */
-    if (map.__v106PinActive && points.length <= 1) {
-      return;
-    }
-
-    if (points.length === 1) {
-      map.setView(
-        points[0],
-        18 /* V116: GPS / single spot -> zoom 18 */
-      );
-    }
-
-    if (points.length > 1) {
-      map.fitBounds(
-        L.latLngBounds(
-          points
-        ),
-        {
-          padding: [35, 35],
-          maxZoom: 15,
-        }
-      );
-    }
-  }, [
-    map,
-    points,
-  ]);
-
-  return null;
-}
-
 /*
 |--------------------------------------------------------------------------
 | Location Object
@@ -361,59 +262,41 @@ function HomeBookRide({
     form.riderFor
   );
 
-  /*
-  |--------------------------------------------------------------------------
-  | V106 ADD-ONLY: nearby cars info + pickup from centre pin
-  |--------------------------------------------------------------------------
-  */
-  const [
-    v106Nearby,
-    setV106Nearby,
-  ] = useState(null);
+  const [mapPickField, setMapPickField] = useState("");
+  const [mapPickBusy, setMapPickBusy] = useState(false);
+  const mapPickVersion = useRef(0);
+  const bookingMapRef = useRef(null);
 
-  const v106PickFromPin =
-    (location) => {
-      const pickup =
-        createLocation(location);
-      setForm(
-        (current) => ({
-          ...current,
-          pickup,
-        })
-      );
-      setLocationText(
-        (current) => ({
-          ...current,
-          pickup:
-            pickup.address,
-        })
-      );
-      setErrors(
-        (current) => ({
-          ...current,
-          pickup: "",
-        })
-      );
-      setLocationMessage(
-        `📍 Pickup: ${pickup.shortName || pickup.address}`
-      );
+  const cancelMapPick = () => {
+    mapPickVersion.current += 1;
+    setMapPickField("");
+    setMapPickBusy(false);
+  };
 
-      /* V106e: rider sees "Your location", driver gets the place name */
-      setLocationText(
-        (current) => ({
-          ...current,
-          /* V111: Google-style short address instead of "Your location" */
-          pickup:
-            pickup.isCurrentLocation
-              ? String(pickup.address || "").replace(/^Near\s+/i, "")
-              : pickup.landmark ||
-                pickup.shortName ||
-                pickup.address,
-        })
-      );
-      /* V110: no extra helper text, the pin already shows the place */
-      setLocationMessage("");
-    };
+  const beginMapPick = (field) => {
+    cancelMapPick();
+    setSuggestions([]);
+    setFocusedField("");
+    setMapPickField(field);
+    bookingMapRef.current?.scrollIntoView({ block: "nearest" });
+  };
+
+  const selectMapPoint = async (field, point) => {
+    const version = ++mapPickVersion.current;
+    setMapPickBusy(true);
+    const coords = { latitude: point.lat, longitude: point.lng };
+    let info;
+    try { info = await reverseLocation(coords.latitude, coords.longitude); } catch { /* coordinates still work */ }
+    if (version !== mapPickVersion.current) return;
+    const address = info?.address || `${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}`;
+    const location = createLocation({ ...info, ...coords, address });
+    setForm((current) => ({ ...current, [field]: location }));
+    setLocationText((current) => ({ ...current, [field]: address }));
+    setErrors((current) => ({ ...current, [field]: "" }));
+    cancelMapPick();
+  };
+
+  useEffect(() => () => { mapPickVersion.current += 1; }, []);
 
   const searchAbortRef =
     useRef(null);
@@ -655,6 +538,7 @@ function HomeBookRide({
 
   const useMyLocation =
     async () => {
+      cancelMapPick();
       setMyLocationBusy(
         true
       );
@@ -772,6 +656,7 @@ function HomeBookRide({
 
   const selectSuggestion =
     (item) => {
+      cancelMapPick();
       const location =
         createLocation(item);
 
@@ -819,6 +704,7 @@ function HomeBookRide({
     field,
     value
   ) => {
+    cancelMapPick();
     setLocationText(
       (current) => ({
         ...current,
@@ -1042,28 +928,6 @@ function HomeBookRide({
       );
     };
 
-  /*
-  |--------------------------------------------------------------------------
-  | Map Points
-  |--------------------------------------------------------------------------
-  */
-
-  const markerPoints = [
-    form.pickup
-      ? [
-          form.pickup.latitude,
-          form.pickup.longitude,
-        ]
-      : null,
-
-    form.dropoff
-      ? [
-          form.dropoff.latitude,
-          form.dropoff.longitude,
-        ]
-      : null,
-  ].filter(Boolean);
-
   return (
     <div className="hbrPage">
       <header className="hbrTopbar">
@@ -1198,6 +1062,17 @@ function HomeBookRide({
                     )}
                   </>
                 )}
+
+                <button
+                  type="button"
+                  className="hbrMyLocationButton hbrMapPickButton"
+                  aria-pressed={mapPickField === field}
+                  onClick={() => beginMapPick(field)}
+                >
+                  {mapPickBusy && mapPickField === field
+                    ? "Finding address…"
+                    : field === "pickup" ? "Set pickup on map" : "Set drop on map"}
+                </button>
 
                 {errors[field] && (
                   <em>
@@ -1494,140 +1369,16 @@ function HomeBookRide({
         */}
 
         <section className="hbrSide">
-          <div className="hbrMap">
-            <MapContainer
-              center={
-                PALAMPUR_CENTER
-              }
-              zoom={10}
-              scrollWheelZoom
-            >
-              <TileLayer
-                attribution="&copy; OpenStreetMap contributors"
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-              />
-              {/* V102: Google map under Leaflet (OSM stays as fallback) */}
-              <V102GoogleBaseLayer />
-              {/* V113: map type toggle (Satellite default) */}
-              <V113NavMap active={false} />
-
-              {/* V106: Ola/Uber style nearby cars + centre pickup pin */}
-              <V106NearbyCars
-                center={
-                  form.pickup
-                    ? [
-                        form.pickup.latitude,
-                        form.pickup.longitude,
-                      ]
-                    : null
-                }
-                onInfo={
-                  setV106Nearby
-                }
-              />
-
-              <V106PickupPin
-                active={
-                  !form.dropoff
-                }
-                value={
-                  form.pickup
-                }
-                onPick={
-                  v106PickFromPin
-                }
-                etaMinutes={
-                  v106Nearby?.etaMinutes
-                }
-                carCount={
-                  v106Nearby
-                    ? v106Nearby.count
-                    : null
-                }
-              />
-
-              <FitRoute
-                points={
-                  markerPoints
-                }
-              />
-
-              {form.pickup && (
-                <Marker
-                  /* V106: hidden while centre pin is active */
-                  opacity={
-                    form.dropoff ? 1 : 0
-                  }
-                  icon={
-                    pickupIcon
-                  }
-                  position={[
-                    form.pickup
-                      .latitude,
-
-                    form.pickup
-                      .longitude,
-                  ]}
-                >
-                  <Popup>
-                    <strong>
-                      Pickup
-                    </strong>
-
-                    <br />
-
-                    {
-                      form.pickup
-                        .address
-                    }
-                  </Popup>
-                </Marker>
-              )}
-
-              {form.dropoff && (
-                <Marker
-                  icon={
-                    dropIcon
-                  }
-                  position={[
-                    form.dropoff
-                      .latitude,
-
-                    form.dropoff
-                      .longitude,
-                  ]}
-                >
-                  <Popup>
-                    <strong>
-                      Drop
-                    </strong>
-
-                    <br />
-
-                    {
-                      form.dropoff
-                        .address
-                    }
-                  </Popup>
-                </Marker>
-              )}
-
-              {route.length >
-                1 && (
-                <Polyline
-                  positions={
-                    route
-                  }
-                  pathOptions={{
-                    color:
-                      "#ffc400",
-
-                    weight: 5,
-                    opacity: 0.9,
-                  }}
-                />
-              )}
-            </MapContainer>
+          <div ref={bookingMapRef} className="hbrMap">
+            <GoogleBookingMap
+              pickup={form.pickup}
+              dropoff={form.dropoff}
+              route={route}
+              pickField={mapPickField}
+              onPick={selectMapPoint}
+              onCancel={cancelMapPick}
+              onMyLocation={useMyLocation}
+            />
           </div>
 
           <div className="hbrSummary">
