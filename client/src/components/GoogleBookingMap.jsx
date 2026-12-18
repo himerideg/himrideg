@@ -125,7 +125,7 @@ export default function GoogleBookingMap({ pickup, dropoff, route = [], customer
     const markers = BOOKING_VILLAGES.map((village) => new g.Marker({
       position: bookingPoint(village), title: village.shortName, clickable: false, zIndex: 1,
       icon: { path: g.SymbolPath.CIRCLE, scale: 1, fillOpacity: 0, strokeOpacity: 0 },
-      label: { text: village.shortName, className: "hbrVillageLabel", color: "#fff" }
+      label: { text: village.localityName ? `${village.localityName} (${village.shortName})` : village.shortName, className: "hbrVillageLabel", color: "#fff" }
     }));
     const refresh = () => markers.forEach((marker) => marker.setMap(map.getZoom() >= 10 ? map : null));
     const listener = map.addListener("zoom_changed", refresh);

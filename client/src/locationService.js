@@ -1,5 +1,5 @@
 import api, { isRequestCanceled } from "./api";
-import { bookingVillageMatches, withBookingVillages } from "./bookingVillages";
+import { bookingVillageMatches, withBookingVillages, withVillageInPinAddress } from "./bookingVillages";
 
 const locationSearchCache = new Map();
 
@@ -110,10 +110,9 @@ export async function reverseLocation(latitude, longitude, options = {}) {
     signal: options.signal
   });
 
-  return normalizeLocation(
-    response.data?.data?.location ||
-      response.data?.location
-  );
+  const location = response.data?.data?.location || response.data?.location;
+  return normalizeLocation(withVillageInPinAddress(location, { latitude, longitude }));
+
 }
 
 export async function getRoadRoute(start, end, options = {}) {
