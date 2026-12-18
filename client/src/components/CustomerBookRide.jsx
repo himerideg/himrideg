@@ -6,6 +6,7 @@ import React, {
 } from "react";
 
 import GoogleBookingMap, { bookingPoint } from "./GoogleBookingMap";
+import useCustomerLiveLocation from "./useCustomerLiveLocation";
 
 import {
   isRequestCanceled,
@@ -409,6 +410,7 @@ function CustomerBookRide({
     setLocationMessage,
   ] = useState("");
 
+  const customerLocation = useCustomerLiveLocation(open);
   const [mapPickField, setMapPickField] = useState("");
   const mapPickVersion = useRef(0);
   const mapRef = useRef(null);
@@ -486,6 +488,7 @@ function CustomerBookRide({
             targetAccuracy: 30,
             maxWaitMs: 9000,
           });
+        customerLocation.start(point);
 
         const location =
           await reverseLocation(
@@ -1107,6 +1110,7 @@ function CustomerBookRide({
               pickup={mapData.pickup}
               dropoff={mapData.drop}
               route={mapData.routeCoordinates || []}
+              customerLocation={customerLocation.position}
               pickField={mapPickField}
               onPick={selectMapPoint}
               onCancel={cancelMapPick}

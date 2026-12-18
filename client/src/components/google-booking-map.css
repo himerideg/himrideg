@@ -17,3 +17,6 @@
 @media (max-width: 1180px) {
   .cvBookingMap .hbrGoogleMap { height: 420px; }
 }
+
+.hbrGpsLegend { display: inline-flex; align-items: center; gap: 5px; }
+.hbrGpsLegend i { width: 11px; height: 11px; border: 2px solid #fff; background: #1779ff; border-radius: 50%; }

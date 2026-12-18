@@ -8,6 +8,7 @@ import React, {
 
 import "./home-book-ride.css";
 import GoogleBookingMap from "./GoogleBookingMap";
+import useCustomerLiveLocation from "./useCustomerLiveLocation";
 
 import {
   isRequestCanceled,
@@ -262,6 +263,7 @@ function HomeBookRide({
     form.riderFor
   );
 
+  const customerLocation = useCustomerLiveLocation();
   const [mapPickField, setMapPickField] = useState("");
   const [mapPickBusy, setMapPickBusy] = useState(false);
   const mapPickVersion = useRef(0);
@@ -557,6 +559,7 @@ function HomeBookRide({
             targetAccuracy: 30,
             maxWaitMs: 9000,
           });
+        customerLocation.start(point);
 
         setGpsAccuracy(
           point.accuracy
@@ -1374,6 +1377,7 @@ function HomeBookRide({
               pickup={form.pickup}
               dropoff={form.dropoff}
               route={route}
+              customerLocation={customerLocation.position}
               pickField={mapPickField}
               onPick={selectMapPoint}
               onCancel={cancelMapPick}

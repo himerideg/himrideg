@@ -63,8 +63,9 @@ function subscribeToMaps(init, fail) {
   };
 }
 
-export default function GoogleBookingMap({ pickup, dropoff, route = [], pickField, onPick, onCancel, onMyLocation }) {
+export default function GoogleBookingMap({ pickup, dropoff, route = [], customerLocation, pickField, onPick, onCancel, onMyLocation }) {
   const host = useRef(null);
+  const customerMarker = useRef(null);
   const listeners = useRef({});
   listeners.current = { pickField, onPick };
   const [map, setMap] = useState(null);
@@ -117,6 +118,30 @@ export default function GoogleBookingMap({ pickup, dropoff, route = [], pickFiel
     map.setMapTypeId(type);
   }, [map, status, type]);
 
+  const gps = bookingPoint(customerLocation);
+  const gpsLat = gps?.lat, gpsLng = gps?.lng;
+  useEffect(() => {
+    return () => {
+      customerMarker.current?.setMap(null);
+      customerMarker.current = null;
+    };
+  }, [map, status]);
+  useEffect(() => {
+    if (!map || status !== "ready") return;
+    if (gpsLat == null || gpsLng == null) {
+      customerMarker.current?.setMap(null);
+      customerMarker.current = null;
+      return;
+    }
+    const position = { lat: gpsLat, lng: gpsLng };
+    const g = window.google.maps;
+    if (customerMarker.current) customerMarker.current.setPosition(position);
+    else customerMarker.current = new g.Marker({
+      map, position, title: "Your live location", clickable: false, zIndex: 2000,
+      icon: { path: g.SymbolPath.CIRCLE, fillColor: "#1779ff", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 3, scale: 8 }
+    });
+  }, [map, status, gpsLat, gpsLng]);
+
   const from = bookingPoint(pickup), to = bookingPoint(dropoff);
   const fromLat = from?.lat, fromLng = from?.lng, toLat = to?.lat, toLng = to?.lng;
   useEffect(() => {
@@ -124,7 +149,12 @@ export default function GoogleBookingMap({ pickup, dropoff, route = [], pickFiel
     const g = window.google.maps;
     const makePin = (position, label, name, color) => new g.Marker({
       map, position, label: { text: label, color: "#fff", fontWeight: "bold" }, title: name, clickable: false,
-      icon: { path: g.SymbolPath.CIRCLE, fillColor: color, fillOpacity: 1, strokeColor: "#fff", strokeWeight: 2, scale: 11 }
+      icon: {
+        url: "data:image/svg+xml," + encodeURIComponent(
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 34"><path d="M13 32C10 27 1 19 1 13a12 12 0 1 1 24 0c0 6-9 14-12 19z" fill="${color}" stroke="white" stroke-width="2"/></svg>`
+        ),
+        scaledSize: new g.Size(26, 34), anchor: new g.Point(13, 34), labelOrigin: new g.Point(13, 13)
+      }
     });
     const a = fromLat == null ? null : { lat: fromLat, lng: fromLng };
     const b = toLat == null ? null : { lat: toLat, lng: toLng };
@@ -226,6 +256,7 @@ export default function GoogleBookingMap({ pickup, dropoff, route = [], pickFiel
               {HRG_MAP_TYPES.map((id) => <option key={id} value={id}>{({ hybrid: "Satellite", roadmap: "Road", terrain: "Terrain" })[id]}</option>)}
             </select>
             <button type="button" onClick={onMyLocation}>My location</button>
+            {gps && <span className="hbrGpsLegend"><i aria-hidden="true" /> Your location</span>}
             {count != null && <span>{count} nearby {count === 1 ? "car" : "cars"}</span>}
           </div>
           {pickField && (
