@@ -9,6 +9,12 @@ export const liveLocalityName = (result) =>
     .map((value) => typeof value === "string" ? value.trim() : "")
     .find((value) => value && /\p{L}/u.test(value)) || "";
 
+// Keep the rider label separate from the navigation address and GPS point.
+export function gpsPickupText(location, address, accuracy) {
+  return (accuracy <= 200 ? liveLocalityName(location) : "") ||
+    String(address || "").replace(/^Near\s+/i, "");
+}
+
 export default function useCustomerLiveLocation(enabled = true) {
   const [position, setPosition] = useState(null);
   const [focus, setFocus] = useState(null);

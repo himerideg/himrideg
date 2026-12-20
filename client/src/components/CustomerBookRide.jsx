@@ -6,7 +6,7 @@ import React, {
 } from "react";
 
 import GoogleBookingMap, { bookingPoint } from "./GoogleBookingMap";
-import useCustomerLiveLocation from "./useCustomerLiveLocation";
+import useCustomerLiveLocation, { gpsPickupText } from "./useCustomerLiveLocation";
 
 import {
   isRequestCanceled,
@@ -495,10 +495,8 @@ function CustomerBookRide({
           location?.address ||
           `${point.latitude.toFixed(6)}, ${point.longitude.toFixed(6)}`;
 
-        changeBooking({
-          pickup:
-            address,
-        });
+        const riderLabel = gpsPickupText(location, address, point.accuracy);
+        changeBooking({ pickup: riderLabel });
 
         setMapData(
           (current) => ({
@@ -509,6 +507,8 @@ function CustomerBookRide({
             ],
             pickupAccuracy:
               point.accuracy,
+            v106PickupRiderText: riderLabel,
+            v106PickupDriverAddress: address,
           })
         );
 
@@ -518,21 +518,6 @@ function CustomerBookRide({
           )}m`
         );
 
-        /* V107 ADD-ONLY: rider sees "Your location", driver gets the place name */
-        /* V111: Google-style short address instead of "Your location" */
-        changeBooking({
-          pickup:
-            String(address || "").replace(/^Near\s+/i, ""),
-        });
-        setMapData(
-          (current) => ({
-            ...current,
-            v106PickupRiderText:
-              String(address || "").replace(/^Near\s+/i, ""),
-            v106PickupDriverAddress:
-              address,
-          })
-        );
         /* V110: clean status text */
         setLocationMessage(
           "Pickup set to your current location"

@@ -8,7 +8,7 @@ import React, {
 
 import "./home-book-ride.css";
 import GoogleBookingMap from "./GoogleBookingMap";
-import useCustomerLiveLocation from "./useCustomerLiveLocation";
+import useCustomerLiveLocation, { gpsPickupText } from "./useCustomerLiveLocation";
 
 import {
   isRequestCanceled,
@@ -581,38 +581,14 @@ function HomeBookRide({
               "My Location",
           });
 
-        setForm(
-          (current) => ({
-            ...current,
-            pickup,
-          })
-        );
-
-        setLocationText(
-          (current) => ({
-            ...current,
-            pickup:
-              pickup.address,
-          })
-        );
-        /* V106e: My Location = "Your location" for the rider */
-        setForm(
-          (current) => ({
-            ...current,
-            pickup: {
-              ...pickup,
-              isCurrentLocation: true,
-            },
-          })
-        );
-        setLocationText(
-          (current) => ({
-            ...current,
-            /* V111: Google-style short address */
-            pickup:
-              String(pickup.address || "").replace(/^Near\s+/i, ""),
-          })
-        );
+        setForm((current) => ({
+          ...current,
+          pickup: { ...pickup, isCurrentLocation: true },
+        }));
+        setLocationText((current) => ({
+          ...current,
+          pickup: gpsPickupText(location, pickup.address, point.accuracy),
+        }));
 
         setErrors(
           (current) => ({
