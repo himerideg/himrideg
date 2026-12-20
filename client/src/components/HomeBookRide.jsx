@@ -8,7 +8,7 @@ import React, {
 
 import "./home-book-ride.css";
 import GoogleBookingMap from "./GoogleBookingMap";
-import useCustomerLiveLocation, { gpsPickupText, bookingPinAddress } from "./useCustomerLiveLocation";
+import useCustomerLiveLocation, { gpsPickupText, bookingPinAddress, resolveBookingGps } from "./useCustomerLiveLocation";
 
 import {
   isRequestCanceled,
@@ -288,7 +288,7 @@ function HomeBookRide({
     setMapPickBusy(true);
     const coords = { latitude: point.lat, longitude: point.lng };
     let info;
-    try { info = await reverseLocation(coords.latitude, coords.longitude); } catch { /* coordinates still work */ }
+    try { info = await resolveBookingGps({ ...coords, accuracy: 0 }); } catch { /* coordinates still work */ }
     if (version !== mapPickVersion.current) return;
     const address = bookingPinAddress(info, coords);
     const location = createLocation({ ...info, ...coords, address });

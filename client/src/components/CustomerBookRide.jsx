@@ -6,7 +6,7 @@ import React, {
 } from "react";
 
 import GoogleBookingMap, { bookingPoint } from "./GoogleBookingMap";
-import useCustomerLiveLocation, { gpsPickupText, bookingPinAddress } from "./useCustomerLiveLocation";
+import useCustomerLiveLocation, { gpsPickupText, bookingPinAddress, resolveBookingGps } from "./useCustomerLiveLocation";
 
 import {
   isRequestCanceled,
@@ -457,7 +457,7 @@ function CustomerBookRide({
   const selectMapPoint = async (field, point) => {
     const version = ++mapPickVersion.current;
     let location;
-    try { location = await reverseLocation(point.lat, point.lng); } catch { /* preserve the clicked coordinates */ }
+    try { location = await resolveBookingGps({ latitude: point.lat, longitude: point.lng, accuracy: 0 }); } catch { /* preserve the clicked coordinates */ }
     if (version !== mapPickVersion.current) return;
     const address = bookingPinAddress(location, { latitude: point.lat, longitude: point.lng });
     changeBooking({ [field === "pickup" ? "pickup" : "dropoff"]: address });
