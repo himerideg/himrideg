@@ -1,3 +1,4 @@
+import { LOCATION_FOCUS_ZOOM } from "./mapZoom";
 import React, {
   useEffect,
   useMemo,
@@ -294,7 +295,7 @@ function FitMapBounds({
     if (points.length === 1) {
       map.setView(
         points[0],
-        18 /* V116: zoom 18 */
+        LOCATION_FOCUS_ZOOM
       );
 
       return;
@@ -1167,7 +1168,7 @@ function CustomerMapViewport({
     }
 
     if (points.length === 1) {
-      map.setView(points[0], 18 /* V116 */, {
+      map.setView(points[0], LOCATION_FOCUS_ZOOM, {
         animate: true,
       });
     } else if (points.length > 1) {

@@ -1,3 +1,4 @@
+import { LOCATION_FOCUS_ZOOM } from "../mapZoom";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMap } from "react-leaflet";
@@ -148,10 +149,10 @@ export default function V106PickupPin({ active = true, value = null, onPick, eta
   }, [map, active]);
 
   /* V108: Google-like smooth fly + zoom to the exact spot */
-  const v108Fly = (lat, lng, zoom = 18) => { /* V113: default zoom 18 */
+  const v108Fly = (lat, lng, zoom = LOCATION_FOCUS_ZOOM) => {
     try {
       const target = [Number(lat), Number(lng)];
-      const z = Math.max(Number(map.getZoom()) || 0, zoom);
+      const z = zoom;
       const dist = map.getCenter().distanceTo(target);
       if (dist > 200000) {
         map.setView(target, z, { animate: false });
@@ -284,7 +285,7 @@ export default function V106PickupPin({ active = true, value = null, onPick, eta
     setLabel(value?.isCurrentLocation ? value?.shortName || v106Text : v106Text);
     setSubLabel(value?.landmark || "");
     try {
-      v108Fly(value.latitude, value.longitude, 18); /* V113: zoom 18 */
+      v108Fly(value.latitude, value.longitude);
     } catch {
       /* ignore */
     }
@@ -304,7 +305,7 @@ export default function V106PickupPin({ active = true, value = null, onPick, eta
         const point = await getHighAccuracyBrowserLocation({ targetAccuracy: 40, maxWaitMs: 9000 });
         if (cancelled) return;
         setGps(point);
-        v108Fly(point.latitude, point.longitude, 18);
+        v108Fly(point.latitude, point.longitude);
         map.once("moveend", () => setTimeout(resolveCenter, 150));
         setTimeout(resolveCenter, 1800);
       } catch {
@@ -322,7 +323,7 @@ export default function V106PickupPin({ active = true, value = null, onPick, eta
     try {
       const point = await getHighAccuracyBrowserLocation({ targetAccuracy: 30, maxWaitMs: 9000 });
       setGps(point);
-      v108Fly(point.latitude, point.longitude, 18);
+      v108Fly(point.latitude, point.longitude);
       map.once("moveend", () => setTimeout(resolveCenter, 150));
       setTimeout(resolveCenter, 1800);
     } catch {

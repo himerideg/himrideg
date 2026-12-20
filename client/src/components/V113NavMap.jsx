@@ -1,3 +1,4 @@
+import { LOCATION_FOCUS_ZOOM } from "../mapZoom";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMap } from "react-leaflet";
@@ -23,7 +24,7 @@ import { hrgGetMapType, hrgSetMapType } from "../v102GoogleBase";
 |--------------------------------------------------------------------------
 */
 
-const NAV_ZOOM = 18;
+const NAV_ZOOM = LOCATION_FOCUS_ZOOM;
 const STYLE_ID = "hrg-v113-nav-style";
 
 const MAP_TYPE_BUTTONS = [
@@ -191,7 +192,7 @@ export default function V113NavMap({
       const car = map.__hrgCarLatLng;
       if (car) {
         try {
-          map.setView(car, Math.max(map.getZoom() || 0, NAV_ZOOM), { animate: false });
+          map.setView(car, map.getZoom() || NAV_ZOOM, { animate: false });
         } catch {
           /* ignore */
         }

@@ -1,3 +1,4 @@
+import { LOCATION_FOCUS_ZOOM } from "../mapZoom";
 import React, { useEffect, useState } from "react";
 import { MapContainer, Marker, TileLayer, useMap } from "react-leaflet";
 import L from "leaflet";
@@ -34,29 +35,21 @@ const driverIcon = L.divIcon({
 
 function FollowDriver({ position }) {
   const map = useMap();
+  const hasFocused = React.useRef(false);
 
   useEffect(() => {
-    if (position) {
-      map.setView(position, Math.max(map.getZoom(), 18 /* V116 */), { animate: true });
+    if (!position) {
+      hasFocused.current = false;
+      return;
+    }
+    if (!hasFocused.current) {
+      hasFocused.current = true;
+      map.setView(position, LOCATION_FOCUS_ZOOM, { animate: true });
+    } else {
+      map.panTo(position, { animate: true });
     }
   }, [map, position]);
 
-  return null;
-}
-
-/* V109: first GPS fix -> fly close to the car like the Uber driver app */
-function V109DriverZoom({ position }) {
-  const map = useMap();
-  const done = React.useRef(false);
-  useEffect(() => {
-    if (!position || done.current) return;
-    done.current = true;
-    try {
-      map.flyTo(position, 18, { duration: 0.9 }); /* V113: zoom 18 */
-    } catch {
-      /* ignore */
-    }
-  }, [map, position]);
   return null;
 }
 
@@ -117,7 +110,7 @@ export default function DriverIdleMap() {
     <div className="driverIdleMap">
       <MapContainer
         center={position || DEFAULT_CENTER}
-        zoom={position ? 15 : 12}
+        zoom={position ? LOCATION_FOCUS_ZOOM : 12}
         scrollWheelZoom={false}
         className="driverIdleMapCanvas"
       >
@@ -133,8 +126,6 @@ export default function DriverIdleMap() {
         {/* V104: Google-style live car */}
         {position ? <V104LiveCar position={position} label="Aapki location" /> : null}
         <FollowDriver position={position} />
-        {/* V109: close zoom on first fix */}
-        <V109DriverZoom position={position} />
       </MapContainer>
 
       <div className={`driverIdleGps driverIdleGps--${gpsState}`}>{gpsText}</div>

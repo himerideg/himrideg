@@ -1,3 +1,4 @@
+import { LOCATION_FOCUS_ZOOM } from "../mapZoom";
 import { useEffect, useRef } from "react";
 import { useMap } from "react-leaflet";
 import L from "leaflet";
@@ -144,10 +145,10 @@ export default function V104LiveCar({ position, heading = null, label = "HimRide
     let initialized = false;
     const control = L.control({ position: "topright" });
     let button;
-    const camera = (point) => {
+    const camera = (point, refocus = false) => {
       /* V113: navigation mode (rotating map) drives the camera itself */
       if (!following || !point || map.__v113NavActive) return;
-      const zoom = initialized ? map.getZoom() : 16;
+      const zoom = initialized && !refocus ? map.getZoom() : LOCATION_FOCUS_ZOOM;
       const pixel = map.project(point, zoom);
       const center = map.unproject(L.point(pixel.x, pixel.y - map.getSize().y * 0.22), zoom);
       map.setView(center, zoom, { animate: false });
@@ -170,7 +171,7 @@ export default function V104LiveCar({ position, heading = null, label = "HimRide
       L.DomEvent.on(button, "click", () => {
         following = true;
         button.hidden = true;
-        camera(ref.current.shown);
+        camera(ref.current.shown, true);
       });
       return box;
     };

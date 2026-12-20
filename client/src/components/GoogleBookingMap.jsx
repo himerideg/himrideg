@@ -1,3 +1,4 @@
+import { LOCATION_FOCUS_ZOOM } from "../mapZoom";
 import { useEffect, useRef, useState } from "react";
 import api from "../api";
 import "./google-booking-map.css";
@@ -6,7 +7,7 @@ import { HRG_GOOGLE_MAPS_KEY, HRG_MAP_TYPES, hrgGetMapType, hrgSetMapType } from
 const PALAMPUR = { lat: 32.1109, lng: 76.5363 };
 const POLL_MS = 6000;
 const MAX_BOOKING_ZOOM = 20;
-export const customerFocusZoom = (accuracy) => accuracy <= 50 ? MAX_BOOKING_ZOOM : accuracy <= 200 ? 17 : 14;
+export const customerFocusZoom = (accuracy) => accuracy <= 50 ? LOCATION_FOCUS_ZOOM : accuracy <= 200 ? 17 : 14;
 
 export function bookingPoint(value) {
   const lat = Array.isArray(value) ? value[0] : value?.latitude ?? value?.lat;
@@ -196,7 +197,7 @@ export default function GoogleBookingMap({ pickup, dropoff, route = [], customer
       map.fitBounds(bounds, 48);
     } else if (a || b) {
       map.setCenter(a || b);
-      map.setZoom(16);
+      map.setZoom(LOCATION_FOCUS_ZOOM);
     }
   }, [map, status, fromLat, fromLng, toLat, toLng, customerFocus]);
 
