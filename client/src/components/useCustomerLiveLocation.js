@@ -7,12 +7,41 @@ const distanceM = (a, b) => 111200 * Math.hypot(a.latitude - b.latitude,
 export const liveLocalityName = (result) =>
   [result?.hamlet, result?.village, result?.locality, result?.suburb, result?.town, result?.city]
     .map((value) => typeof value === "string" ? value.trim() : "")
-    .find((value) => value && /\p{L}/u.test(value)) || "";
+    .find((value) => value && /\p{L}/u.test(value) && !/^(p\.?\s*o\.?|teh|na|unknown)$/i.test(value)) || "";
+
+// Survey of India village 011860, published by NWIC (converted EPSG:7755 to WGS84):
+// https://nwdp.nwic.gov.in/dataset/village-boundary/resource/5e83ba19-b3bc-4dbc-be5f-33b0d229b1b3
+const RACHHIARA_RING = [[76.5767875,32.1231877],[76.575504,32.1199267],[76.5739354,32.1167864],[76.5721528,32.1152766],[76.5678032,32.1126797],[76.5643806,32.1103846],[76.5630259,32.1120757],[76.5624554,32.1143707],[76.5635963,32.1163637],[76.5654502,32.1181754],[76.5653789,32.1200475],[76.5652836,32.1205316],[76.5649511,32.1222215],[76.5678032,32.1231877],[76.5713462,32.1233678],[76.5744345,32.1233085],[76.5767875,32.1231877]];
+function rachhiaraMatch(point) {
+  if (!point || !Number.isFinite(point.accuracy) || point.accuracy > 50) return null;
+  const { latitude, longitude, accuracy } = point;
+  if (latitude < 32.108 || latitude > 32.126 || longitude < 76.560 || longitude > 76.5795) return null;
+  const mx = 111200 * Math.cos(latitude * Math.PI / 180);
+  let inside = false, edgeDistance = Infinity;
+  for (let i = 0; i < RACHHIARA_RING.length - 1; i++) {
+    const [a, b] = RACHHIARA_RING[i], [c, d] = RACHHIARA_RING[i + 1];
+    const ax = (a - longitude) * mx, ay = (b - latitude) * 111200;
+    const dx = (c - a) * mx, dy = (d - b) * 111200;
+    const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy)));
+    edgeDistance = Math.min(edgeDistance, Math.hypot(ax + t * dx, ay + t * dy));
+    if ((b > latitude) !== (d > latitude) && longitude < a + (c - a) * (latitude - b) / (d - b)) inside = !inside;
+  }
+  return { confirmed: inside && edgeDistance > Math.max(20, accuracy + 10), edgeDistance, inside };
+}
+
+export function confirmedGpsLocality(result, point) {
+  if (!(point?.accuracy <= 50)) return "";
+  const match = rachhiaraMatch(point);
+  const provider = liveLocalityName(result);
+  if (match?.confirmed) return "Rachhiara";
+  if (match && match.edgeDistance <= 200 &&
+      (match.inside || /^(rachh?i(?:y)?ara|kand(?:b|w)ari|palampur)$/i.test(provider))) return "";
+  return provider;
+}
 
 // Keep the rider label separate from the navigation address and GPS point.
 export function gpsPickupText(location, address, accuracy) {
-  return (accuracy <= 200 ? liveLocalityName(location) : "") ||
-    String(address || "").replace(/^Near\s+/i, "");
+  return (accuracy <= 50 ? location?.gpsLocality ?? liveLocalityName(location) : "") || "Current GPS location";
 }
 
 export default function useCustomerLiveLocation(enabled = true) {
@@ -23,10 +52,14 @@ export default function useCustomerLiveLocation(enabled = true) {
   const watch = useRef(null);
   const pending = useRef(null);
   const lastLookup = useRef(null);
+  const pendingPreciseFocus = useRef(0);
+  const firstFixRefinement = useRef(null);
   const stop = useCallback(() => {
     pending.current?.abort();
     pending.current = null;
     lastLookup.current = null;
+    pendingPreciseFocus.current = 0;
+    firstFixRefinement.current = null;
     if (watch.current !== null) {
       navigator.geolocation?.clearWatch(watch.current);
       watch.current = null;
@@ -49,12 +82,15 @@ export default function useCustomerLiveLocation(enabled = true) {
     lastLookup.current = { point, time: Date.now() };
     try {
       const result = await reverseLocation(point.latitude, point.longitude, { signal: controller.signal });
-      if (allowed.current && !controller.signal.aborted) {
-        setLocality(point.accuracy <= 200 ? liveLocalityName(result) : "");
-      }
-      return controller.signal.aborted ? null : result;
+      if (!allowed.current || controller.signal.aborted) return null;
+      const gpsLocality = confirmedGpsLocality(result, point);
+      setLocality(gpsLocality);
+      return { ...result, gpsLocality };
     } catch {
-      return null;
+      if (!allowed.current || controller.signal.aborted) return null;
+      const gpsLocality = confirmedGpsLocality(null, point);
+      setLocality(gpsLocality);
+      return { gpsLocality };
     } finally {
       if (pending.current === controller) pending.current = null;
     }
@@ -64,7 +100,10 @@ export default function useCustomerLiveLocation(enabled = true) {
     const point = pointOf(fix);
     setPosition(point);
     setFocus(point);
+    pendingPreciseFocus.current = point.accuracy > 50 ? Date.now() + 20000 : 0;
     setLocality("");
+    const refinement = { point: null };
+    firstFixRefinement.current = refinement;
     const initial = lookup(point);
     if (watch.current === null && navigator.geolocation) {
       watch.current = navigator.geolocation.watchPosition(
@@ -74,9 +113,14 @@ export default function useCustomerLiveLocation(enabled = true) {
           const previous = lastLookup.current;
           if (previous?.point.accuracy <= 200 && next.accuracy > 200) return;
           setPosition(next);
-          const improved = previous?.point.accuracy > 200 && next.accuracy <= 200;
+          if (pendingPreciseFocus.current >= Date.now() && next.accuracy <= 50) {
+            pendingPreciseFocus.current = 0;
+            setFocus(next);
+          }
+          const improved = previous?.point.accuracy > 50 && next.accuracy <= 50;
+          if (improved && pending.current && firstFixRefinement.current) firstFixRefinement.current.point = next;
           const moved = previous && distanceM(next, previous.point) >= Math.max(120, 2 * next.accuracy);
-          if (!pending.current && next.accuracy <= 200 &&
+          if (!pending.current && next.accuracy <= 50 &&
               (!previous || improved || (moved && Date.now() - previous.time >= 15000))) {
             if (moved) setLocality("");
             void lookup(next);
@@ -93,7 +137,14 @@ export default function useCustomerLiveLocation(enabled = true) {
         { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
       );
     }
-    return initial;
+    const result = await initial;
+    if (firstFixRefinement.current !== refinement) return null;
+    firstFixRefinement.current = null;
+    if (refinement.point) {
+      const resolved = await lookup(refinement.point);
+      return resolved ? { ...resolved, gpsPoint: refinement.point } : null;
+    }
+    return result;
   }, [lookup, stop]);
   return { position, focus, locality, start };
 }

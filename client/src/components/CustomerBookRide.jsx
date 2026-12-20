@@ -483,13 +483,14 @@ function CustomerBookRide({
       );
 
       try {
-        const point =
+        let point =
           await getHighAccuracyBrowserLocation({
             targetAccuracy: 30,
-            maxWaitMs: 9000,
+            maxWaitMs: 14000,
           });
 
         const location = await customerLocation.start(point);
+        point = location?.gpsPoint || point;
 
         const address =
           location?.address ||
