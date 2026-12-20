@@ -6,6 +6,8 @@ import { HRG_GOOGLE_MAPS_KEY, HRG_MAP_TYPES, hrgGetMapType, hrgSetMapType } from
 
 const PALAMPUR = { lat: 32.1109, lng: 76.5363 };
 const POLL_MS = 6000;
+const MAX_BOOKING_ZOOM = 20;
+export const customerFocusZoom = (accuracy) => accuracy <= 50 ? MAX_BOOKING_ZOOM : accuracy <= 200 ? 17 : 14;
 
 export function bookingPoint(value) {
   const lat = Array.isArray(value) ? value[0] : value?.latitude ?? value?.lat;
@@ -64,9 +66,10 @@ function subscribeToMaps(init, fail) {
   };
 }
 
-export default function GoogleBookingMap({ pickup, dropoff, route = [], customerLocation, pickField, onPick, onCancel, onMyLocation }) {
+export default function GoogleBookingMap({ pickup, dropoff, route = [], customerLocation, customerFocus, customerLocality, pickField, onPick, onCancel, onMyLocation }) {
   const host = useRef(null);
   const customerMarker = useRef(null);
+  const previousCamera = useRef({});
   const listeners = useRef({});
   listeners.current = { pickField, onPick };
   const [map, setMap] = useState(null);
@@ -87,7 +90,7 @@ export default function GoogleBookingMap({ pickup, dropoff, route = [], customer
         instance = new g.Map(host.current, {
           center: PALAMPUR, zoom: 10, mapTypeId: hrgGetMapType(), clickableIcons: false,
           mapTypeControl: false, streetViewControl: false, fullscreenControl: false,
-          zoomControl: true, gestureHandling: "greedy", maxZoom: 20
+          zoomControl: true, gestureHandling: "greedy", maxZoom: MAX_BOOKING_ZOOM
         });
         clickListener = instance.addListener("click", (e) => {
           const field = listeners.current.pickField;
@@ -152,10 +155,17 @@ export default function GoogleBookingMap({ pickup, dropoff, route = [], customer
     const g = window.google.maps;
     if (customerMarker.current) customerMarker.current.setPosition(position);
     else customerMarker.current = new g.Marker({
-      map, position, title: "Your live location", clickable: false, zIndex: 2000,
-      icon: { path: g.SymbolPath.CIRCLE, fillColor: "#1779ff", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 3, scale: 8 }
+      map, position, clickable: false, zIndex: 2000,
+      icon: {
+        url: "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#1779ff" opacity=".25"/><circle cx="16" cy="16" r="9" fill="#1779ff" stroke="white" stroke-width="3"/></svg>'),
+        scaledSize: new g.Size(32, 32), anchor: new g.Point(16, 16), labelOrigin: new g.Point(16, -11)
+      }
     });
-  }, [map, status, gpsLat, gpsLng]);
+    customerMarker.current.setTitle(customerLocality || "Your live location");
+    customerMarker.current.setLabel(customerLocality ? {
+      text: customerLocality, className: "hbrCustomerLocality", color: "#fff"
+    } : null);
+  }, [map, status, gpsLat, gpsLng, customerLocality]);
 
   const from = bookingPoint(pickup), to = bookingPoint(dropoff);
   const fromLat = from?.lat, fromLng = from?.lng, toLat = to?.lat, toLng = to?.lng;
@@ -175,6 +185,25 @@ export default function GoogleBookingMap({ pickup, dropoff, route = [], customer
     const b = toLat == null ? null : { lat: toLat, lng: toLng };
     const p1 = a && makePin(a, "P", "Pickup", "#146d3b");
     const p2 = b && makePin(b, "D", "Drop", "#ac2733");
+    return () => { p1?.setMap(null); p2?.setMap(null); };
+  }, [map, status, fromLat, fromLng, toLat, toLng]);
+
+  useEffect(() => {
+    if (!map || status !== "ready") return;
+    const previous = previousCamera.current;
+    previousCamera.current = { map, focus: customerFocus, toLat, toLng };
+    const target = bookingPoint(customerFocus);
+    if (target && (previous.focus !== customerFocus || previous.map !== map)) {
+      map.setCenter(target);
+      map.setZoom(customerFocusZoom(customerFocus.accuracy));
+      return;
+    }
+    // The GPS pickup may arrive after reverse geocoding; don't undo the focus.
+    if (target && fromLat === target.lat && fromLng === target.lng &&
+        previous.toLat === toLat && previous.toLng === toLng) return;
+    const g = window.google.maps;
+    const a = fromLat == null ? null : { lat: fromLat, lng: fromLng };
+    const b = toLat == null ? null : { lat: toLat, lng: toLng };
     if (a && b && (a.lat !== b.lat || a.lng !== b.lng)) {
       const bounds = new g.LatLngBounds();
       bounds.extend(a);
@@ -184,8 +213,7 @@ export default function GoogleBookingMap({ pickup, dropoff, route = [], customer
       map.setCenter(a || b);
       map.setZoom(16);
     }
-    return () => { p1?.setMap(null); p2?.setMap(null); };
-  }, [map, status, fromLat, fromLng, toLat, toLng]);
+  }, [map, status, fromLat, fromLng, toLat, toLng, customerFocus]);
 
   useEffect(() => {
     if (!map || status !== "ready") return;
@@ -271,7 +299,7 @@ export default function GoogleBookingMap({ pickup, dropoff, route = [], customer
               {HRG_MAP_TYPES.map((id) => <option key={id} value={id}>{({ hybrid: "Satellite", roadmap: "Road", terrain: "Terrain" })[id]}</option>)}
             </select>
             <button type="button" onClick={onMyLocation}>My location</button>
-            {gps && <span className="hbrGpsLegend"><i aria-hidden="true" /> Your location</span>}
+            {gps && <span className="hbrGpsLegend"><i aria-hidden="true" /> {customerLocality || "Your location"}</span>}
             {count != null && <span>{count} nearby {count === 1 ? "car" : "cars"}</span>}
           </div>
           {pickField && (

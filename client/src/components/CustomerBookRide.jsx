@@ -488,13 +488,8 @@ function CustomerBookRide({
             targetAccuracy: 30,
             maxWaitMs: 9000,
           });
-        customerLocation.start(point);
 
-        const location =
-          await reverseLocation(
-            point.latitude,
-            point.longitude
-          );
+        const location = await customerLocation.start(point);
 
         const address =
           location?.address ||
@@ -1111,6 +1106,8 @@ function CustomerBookRide({
               dropoff={mapData.drop}
               route={mapData.routeCoordinates || []}
               customerLocation={customerLocation.position}
+              customerFocus={customerLocation.focus}
+              customerLocality={customerLocation.locality}
               pickField={mapPickField}
               onPick={selectMapPoint}
               onCancel={cancelMapPick}

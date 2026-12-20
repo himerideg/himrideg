@@ -559,17 +559,12 @@ function HomeBookRide({
             targetAccuracy: 30,
             maxWaitMs: 9000,
           });
-        customerLocation.start(point);
 
         setGpsAccuracy(
           point.accuracy
         );
 
-        const location =
-          await reverseLocation(
-            point.latitude,
-            point.longitude
-          );
+        const location = await customerLocation.start(point);
 
         const pickup =
           createLocation({
@@ -1378,6 +1373,8 @@ function HomeBookRide({
               dropoff={form.dropoff}
               route={route}
               customerLocation={customerLocation.position}
+              customerFocus={customerLocation.focus}
+              customerLocality={customerLocation.locality}
               pickField={mapPickField}
               onPick={selectMapPoint}
               onCancel={cancelMapPick}
