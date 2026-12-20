@@ -27,10 +27,35 @@ const kmFrom = (place, point = {}) => {
 };
 const names = (place) => [place.shortName, ...place.aliases].map(normalized);
 
+// Google reverse geocoding confirms both the road and Kamlehr at this road point.
+// Keep the village centre and the booking point on the road separate.
+const KAMLEHAR_ROAD = Object.freeze({
+  label: "Kamlehar, Kandwari–Saperu Road",
+  latitude: 32.1105027,
+  longitude: 76.5747654
+});
+const isKandwariSaperuRoad = (value) =>
+  /\b(?:kandwari|kandbari) saperu road\b/.test(normalized(value));
+const isKamleharRoadQuery = (text, place) => isKandwariSaperuRoad(text) &&
+  names(place).some((name) => text.startsWith(name + " "));
+
 export function bookingVillageMatches(query, bias) {
   const text = normalized(query);
   if (text.length < 2) return [];
   return BOOKING_VILLAGES.flatMap((place) => {
+    if (isKamleharRoadQuery(text, place)) {
+      const road = {
+        ...place,
+        id: place.id + "-kandwari-saperu-road",
+        address: KAMLEHAR_ROAD.label + ", Palampur, Himachal Pradesh 176061",
+        shortName: KAMLEHAR_ROAD.label,
+        latitude: KAMLEHAR_ROAD.latitude,
+        longitude: KAMLEHAR_ROAD.longitude,
+        type: "Road"
+      };
+      const distanceKm = kmFrom(road, bias);
+      return [{ ...road, ...(distanceKm == null ? {} : { distanceKm }) }];
+    }
     const distanceKm = kmFrom(place, bias);
     const match = names(place).some((name) =>
       text === name || text === name + " 176061" ||
@@ -49,32 +74,26 @@ export function withBookingVillages(results, matches, limit) {
   return [...matches, ...unique].slice(0, Math.max(1, Number(limit) || 7));
 }
 
-// Prefer the provider's structured locality over a road name or nearby landmark.
-// The mapped village point is not a legal boundary. When that is our only
-// evidence, show "Near Kamlehr" only very close to the point and keep the base address.
+// Use the user's road label only where the provider confirms Kamlehar itself.
+// The same road also serves other villages, so the road name alone is not enough.
 export function withVillageInPinAddress(location, point) {
   if (!location?.address) return location;
-  const nearby = BOOKING_VILLAGES
-    .map((village) => ({ village, distance: kmFrom(village, point) }))
-    .filter(({ distance }) => distance != null && distance <= 1.25)
-    .sort((a, b) => a.distance - b.distance)[0];
-  if (!nearby) return location;
-  const { village, distance } = nearby;
+  const village = BOOKING_VILLAGES[0];
+  const distance = kmFrom(village, point);
+  if (distance == null || distance > 1.25) return location;
+
   const normalize = (value) => " " + normalized(value) + " ";
   const aliases = names(village).map(normalize);
   const mentionsVillage = (value) => aliases.some((name) => normalize(value).includes(name));
-  const structured = [location.village, location.hamlet, location.city, location.town, location.locality, location.suburb]
+  const confirmed = [location.village, location.hamlet, location.city, location.town, location.locality, location.suburb]
     .some(mentionsVillage);
-  if (!structured && distance > 0.18) return location;
-  const localityName = village.localityName || village.shortName;
-  const hint = structured ? localityName : `Near ${localityName}`;
-  const append = (value) => {
-    const text = String(value || "").trim();
-    return mentionsVillage(text) ? text : [text, hint].filter(Boolean).join(" · ");
+  if (!confirmed) return location;
+  if ([location.road, location.street, location.address, location.shortName].some(isKandwariSaperuRoad)) {
+    return { ...location, address: KAMLEHAR_ROAD.label, shortName: KAMLEHAR_ROAD.label };
+  }
+  const prefix = (value) => {
+    const label = String(value || "").trim();
+    return mentionsVillage(label) ? label : [village.shortName, label].filter(Boolean).join(" · ");
   };
-  return {
-    ...location,
-    address: append(location.address),
-    shortName: append(location.shortName)
-  };
+  return { ...location, address: prefix(location.address), shortName: prefix(location.shortName) };
 }
