@@ -145,110 +145,65 @@ export async function getRoadRoute(start, end, options = {}) {
   };
 }
 
-function geolocationErrorMessage(error) {
-  if (!error) return "Current location nahi mil saki";
-
-  if (error.code === 1) {
-    return "Location permission allow karein, phir My Location dobara dabayein.";
-  }
-
-  if (error.code === 2) {
-    return "GPS/location unavailable hai. Location services ON karein.";
-  }
-
-  if (error.code === 3) {
-    return "GPS response timeout hua. Open area me dobara try karein.";
-  }
-
-  return error.message || "Current location nahi mil saki";
-}
-
+// A timeout from one browser GPS attempt doesn't mean the other cannot
+// deliver. Never turn an approximate network fix into an exact pickup.
 export function getHighAccuracyBrowserLocation(options = {}) {
   return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error("Browser geolocation support nahi karta"));
+    const geo = navigator.geolocation;
+    if (!geo) {
+      reject(new Error("Location isn't available here. Set pickup on map."));
       return;
     }
 
-    const targetAccuracy = Number(options.targetAccuracy || 30);
-    const maxWaitMs = Number(options.maxWaitMs || 9000);
-
-    let best = null;
-    let watchId = null;
-    let finished = false;
-
-    const finish = (value, error = null) => {
+    const target = Number(options.targetAccuracy ?? 30);
+    const maximum = Number(options.maxPickupAccuracy ?? 150);
+    const waitMs = Number(options.maxWaitMs ?? 20000);
+    let best = null, sawApproximate = false, finished = false;
+    let watchId = null, deadline, fallback;
+    const finish = (sample, message) => {
       if (finished) return;
       finished = true;
-
-      if (watchId !== null) {
-        navigator.geolocation.clearWatch(watchId);
-      }
-
-      window.clearTimeout(timer);
-
-      if (value) {
-        resolve(value);
-      } else {
-        reject(
-          error instanceof Error
-            ? error
-            : new Error(geolocationErrorMessage(error))
-        );
-      }
+      if (watchId !== null) geo.clearWatch(watchId);
+      window.clearTimeout(deadline);
+      window.clearTimeout(fallback);
+      if (sample) resolve(sample);
+      else reject(new Error(message));
     };
-
-    const onPosition = (position) => {
-      const accuracy = Number(position.coords.accuracy || Infinity);
-      const sample = {
-        latitude: Number(position.coords.latitude),
-        longitude: Number(position.coords.longitude),
-        accuracy,
-        heading: Number.isFinite(Number(position.coords.heading))
-          ? Number(position.coords.heading)
-          : null,
-        speed: Number.isFinite(Number(position.coords.speed))
-          ? Number(position.coords.speed)
-          : null,
-        timestamp: Number(position.timestamp || Date.now())
+    const onPosition = ({ coords, timestamp }) => {
+      if (finished) return;
+      const { latitude, longitude, accuracy, heading, speed } = coords;
+      if (![latitude, longitude, accuracy].every(Number.isFinite) ||
+          Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || accuracy <= 0 ||
+          (Number.isFinite(timestamp) && timestamp > 0 && Date.now() - timestamp > 15000)) return;
+      if (accuracy > maximum) { sawApproximate = true; return; }
+      if (!best || accuracy < best.accuracy) best = {
+        latitude, longitude, accuracy, heading, speed, timestamp
       };
-
-      if (
-        !best ||
-        sample.accuracy < best.accuracy
-      ) {
-        best = sample;
-      }
-
-      if (sample.accuracy <= targetAccuracy) {
-        finish(sample);
-      }
+      if (accuracy <= target) finish(best);
     };
-
     const onError = (error) => {
-      if (best) {
-        finish(best);
-        return;
+      if (error.code === 1) {
+        finish(null, "Location permission is off. Allow precise location or set pickup on map.");
       }
-      finish(null, new Error(geolocationErrorMessage(error)));
     };
-
-    watchId = navigator.geolocation.watchPosition(
-      onPosition,
-      onError,
-      {
-        enableHighAccuracy: true,
-        timeout: Math.min(maxWaitMs, 10000),
-        maximumAge: 0
-      }
-    );
-
-    const timer = window.setTimeout(() => {
-      if (best) {
-        finish(best);
-      } else {
-        finish(null, new Error("High-accuracy GPS location nahi mili"));
-      }
-    }, maxWaitMs);
+    deadline = window.setTimeout(() => finish(best, sawApproximate
+      ? "Location is too approximate to set a pickup. Set pickup on map."
+      : "Couldn't get your location in time. Try again or set pickup on map."), waitMs);
+    fallback = window.setTimeout(() => {
+      if (finished || !geo.getCurrentPosition) return;
+      try {
+        geo.getCurrentPosition(onPosition, onError, {
+          enableHighAccuracy: false, timeout: Math.min(waitMs, 8000), maximumAge: 10000
+        });
+      } catch { /* the main watch can still succeed */ }
+    }, Math.min(4500, waitMs / 2));
+    try {
+      watchId = geo.watchPosition(onPosition, onError, {
+        enableHighAccuracy: true, timeout: waitMs, maximumAge: 0
+      });
+      if (finished && watchId !== null) geo.clearWatch(watchId);
+    } catch {
+      finish(null, "Location couldn't start. Set pickup on map.");
+    }
   });
 }

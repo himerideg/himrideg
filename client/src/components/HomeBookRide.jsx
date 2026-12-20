@@ -8,7 +8,7 @@ import React, {
 
 import "./home-book-ride.css";
 import GoogleBookingMap from "./GoogleBookingMap";
-import useCustomerLiveLocation, { gpsPickupText } from "./useCustomerLiveLocation";
+import useCustomerLiveLocation, { gpsPickupText, bookingPinAddress } from "./useCustomerLiveLocation";
 
 import {
   isRequestCanceled,
@@ -290,7 +290,7 @@ function HomeBookRide({
     let info;
     try { info = await reverseLocation(coords.latitude, coords.longitude); } catch { /* coordinates still work */ }
     if (version !== mapPickVersion.current) return;
-    const address = info?.address || `${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}`;
+    const address = bookingPinAddress(info, coords);
     const location = createLocation({ ...info, ...coords, address });
     setForm((current) => ({ ...current, [field]: location }));
     setLocationText((current) => ({ ...current, [field]: address }));
@@ -540,7 +540,14 @@ function HomeBookRide({
 
   const useMyLocation =
     async () => {
+      if (myLocationBusy) return;
       cancelMapPick();
+      customerLocation.clear();
+      if (form.pickup?.isCurrentLocation) {
+        setForm((current) => ({ ...current, pickup: null }));
+        setLocationText((current) => ({ ...current, pickup: "" }));
+        setGpsAccuracy(null);
+      }
       setMyLocationBusy(
         true
       );
@@ -557,7 +564,7 @@ function HomeBookRide({
         let point =
           await getHighAccuracyBrowserLocation({
             targetAccuracy: 30,
-            maxWaitMs: 14000,
+            maxWaitMs: 20000,
           });
 
         const location = await customerLocation.start(point);
@@ -1352,7 +1359,7 @@ function HomeBookRide({
               pickField={mapPickField}
               onPick={selectMapPoint}
               onCancel={cancelMapPick}
-              onMyLocation={useMyLocation}
+              onMyLocation={myLocationBusy ? undefined : useMyLocation}
             />
           </div>
 

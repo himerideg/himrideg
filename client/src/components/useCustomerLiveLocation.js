@@ -60,6 +60,18 @@ export function gpsPickupText(location, address, accuracy) {
   return [locality || "Current GPS location", road].filter(Boolean).join(" · ");
 }
 
+export function bookingPinAddress(location, point) {
+  const address = String(location?.address || "").trim();
+  const locality = confirmedGpsLocality(location, { ...point, accuracy: 0 });
+  const precisePoint = `${point.latitude.toFixed(6)}, ${point.longitude.toFixed(6)}`;
+  const roadFromAddress = namedRoad(address);
+  if (locality === "Rachhiara") return [locality, roadFromAddress || namedRoad(location?.shortName)].filter(Boolean).join(" · ");
+  if (/^(?:near\s+)?(?:p\.?\s*o\.?|teh)(?:\s*,|\s|$)/i.test(address)) {
+    return [locality, precisePoint].filter(Boolean).join(" · ");
+  }
+  return address || precisePoint;
+}
+
 export default function useCustomerLiveLocation(enabled = true) {
   const [position, setPosition] = useState(null);
   const [focus, setFocus] = useState(null);
@@ -162,5 +174,11 @@ export default function useCustomerLiveLocation(enabled = true) {
     }
     return result;
   }, [lookup, stop]);
-  return { position, focus, locality, start };
+  const clear = useCallback(() => {
+    stop();
+    setPosition(null);
+    setFocus(null);
+    setLocality("");
+  }, [stop]);
+  return { position, focus, locality, start, clear };
 }

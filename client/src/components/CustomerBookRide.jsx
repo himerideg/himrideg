@@ -6,7 +6,7 @@ import React, {
 } from "react";
 
 import GoogleBookingMap, { bookingPoint } from "./GoogleBookingMap";
-import useCustomerLiveLocation, { gpsPickupText } from "./useCustomerLiveLocation";
+import useCustomerLiveLocation, { gpsPickupText, bookingPinAddress } from "./useCustomerLiveLocation";
 
 import {
   isRequestCanceled,
@@ -459,7 +459,7 @@ function CustomerBookRide({
     let location;
     try { location = await reverseLocation(point.lat, point.lng); } catch { /* preserve the clicked coordinates */ }
     if (version !== mapPickVersion.current) return;
-    const address = location?.address || `${point.lat.toFixed(6)}, ${point.lng.toFixed(6)}`;
+    const address = bookingPinAddress(location, { latitude: point.lat, longitude: point.lng });
     changeBooking({ [field === "pickup" ? "pickup" : "dropoff"]: address });
     setMapData((current) => ({
       ...current, [field]: [point.lat, point.lng], distance: 0, duration: 0, routeCoordinates: [],
@@ -472,7 +472,17 @@ function CustomerBookRide({
 
   const useMyLocation =
     async () => {
+      if (myLocationBusy) return;
       cancelMapPick();
+      customerLocation.clear();
+      if (mapData?.pickupAccuracy != null) {
+        changeBooking({ pickup: "" });
+        setMapData((current) => ({
+          ...current, pickup: null, pickupAccuracy: null,
+          v106PickupRiderText: "", v106PickupDriverAddress: "",
+          distance: 0, duration: 0, routeCoordinates: [],
+        }));
+      }
       setMyLocationBusy(true);
       setLocationMessage(
         "High-accuracy GPS location li ja rahi hai…"
@@ -486,7 +496,7 @@ function CustomerBookRide({
         let point =
           await getHighAccuracyBrowserLocation({
             targetAccuracy: 30,
-            maxWaitMs: 14000,
+            maxWaitMs: 20000,
           });
 
         const location = await customerLocation.start(point);
@@ -1097,7 +1107,7 @@ function CustomerBookRide({
               pickField={mapPickField}
               onPick={selectMapPoint}
               onCancel={cancelMapPick}
-              onMyLocation={useMyLocation}
+              onMyLocation={myLocationBusy ? undefined : useMyLocation}
             />
           </div>
         </div>
