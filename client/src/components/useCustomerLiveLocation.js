@@ -39,9 +39,25 @@ export function confirmedGpsLocality(result, point) {
   return provider;
 }
 
+function namedRoad(value) {
+  if (typeof value !== "string") return "";
+  const first = value.split(",")[0].trim();
+  const bare = first.replace(/^Near\s+/i, "");
+  return /(?:^|\s)(?:road|rd\.?|marg|lane|highway|bypass|street|sadak|gali)(?:\s|$)/i.test(bare) &&
+    !/^(?:(?:main|link|village)\s+)?(?:road|rd\.?|marg|lane|highway|bypass|street|sadak|gali)$/i.test(bare)
+    ? first : "";
+}
+
 // Keep the rider label separate from the navigation address and GPS point.
 export function gpsPickupText(location, address, accuracy) {
-  return (accuracy <= 50 ? location?.gpsLocality ?? liveLocalityName(location) : "") || "Current GPS location";
+  const precise = accuracy <= 50;
+  const locality = precise ? location?.gpsLocality ?? liveLocalityName(location) : "";
+  const addressParts = String(address || "").split(",").map((part) => part.trim());
+  const villageThenRoad = locality && addressParts[0]?.toLowerCase() === locality.toLowerCase()
+    ? addressParts[1] : "";
+  const road = precise ? namedRoad(location?.road) || namedRoad(location?.street) ||
+    namedRoad(addressParts[0]) || namedRoad(villageThenRoad) || namedRoad(location?.shortName) : "";
+  return [locality || "Current GPS location", road].filter(Boolean).join(" · ");
 }
 
 export default function useCustomerLiveLocation(enabled = true) {
