@@ -34,6 +34,11 @@ export function confirmedGpsLocality(result, point) {
   const match = rachhiaraMatch(point);
   const provider = liveLocalityName(result);
   if (match?.confirmed) return "Rachhiara";
+  // Near the mapped edge, only name the village outright if the map confirms it too.
+  if (match && match.edgeDistance <= point.accuracy + 15) {
+    if (/^rachh?i(?:y)?ara$/i.test(provider)) return "Rachhiara";
+    if (!provider || /^(kand(?:b|w)ari|palampur|saperu|bari khas)$/i.test(provider)) return "Near Rachhiara";
+  }
   if (match && match.edgeDistance <= 200 &&
       (match.inside || /^(rachh?i(?:y)?ara|kand(?:b|w)ari|palampur)$/i.test(provider))) return "";
   return provider;
@@ -57,7 +62,7 @@ export function gpsPickupText(location, address, accuracy) {
     ? addressParts[1] : "";
   const road = precise ? namedRoad(location?.road) || namedRoad(location?.street) ||
     namedRoad(addressParts[0]) || namedRoad(villageThenRoad) || namedRoad(location?.shortName) : "";
-  return [locality || "Current GPS location", road].filter(Boolean).join(" · ");
+  return [locality, road].filter(Boolean).join(" · ") || "Current GPS location";
 }
 
 export function bookingPinAddress(location, point) {

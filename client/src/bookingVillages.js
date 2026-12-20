@@ -39,11 +39,30 @@ const isKandwariSaperuRoad = (value) =>
 const isKamleharRoadQuery = (text, place) => isKandwariSaperuRoad(text) &&
   names(place).some((name) => text.startsWith(name + " "));
 
+// Local spellings and a verified school map point. These are search results,
+// not permanent map labels and not a substitute for a device's GPS pin.
+const KANDWARI_SEARCH = Object.freeze([
+  { id: "hrg-gsss-kandwari", shortName: "GSSS Kandwari",
+    aliases: ["GSSS Kandbari", "Govt Senior Secondary School Kandwari", "Govt Senior Secondary School Kandbari",
+      "Government Senior Secondary School Kandwari", "Government Senior Secondary School Kandbari"],
+    address: "GSSS Kandwari, Dramman–Kandbari–Saperu Road, Palampur, Himachal Pradesh 176061",
+    latitude: 32.1135388, longitude: 76.575793, type: "School" },
+  { id: "hrg-rachhiara", shortName: "Rachhiara",
+    aliases: ["Rachhiyara", "Rachiara", "Richhiara", "रछिआड़ा"],
+    address: "Rachhiara, Palampur, Kangra, Himachal Pradesh 176061",
+    latitude: 32.1203767, longitude: 76.5748309, type: "Village" },
+  { id: "hrg-kandwari", shortName: "Kandwari (Kandbari)",
+    aliases: ["Kandwari", "Kandbari", "Kand Bari", "Kandwari Kandbari", "कंडवाड़ी", "कंडबाड़ी"],
+    address: "Kandwari (Kandbari), Palampur, Kangra, Himachal Pradesh 176061",
+    latitude: 32.1128427, longitude: 76.5760495, type: "Area" }
+].map((entry) => ({ ...entry, postcode: "176061", pinCode: "176061", city: "Palampur",
+  state: "Himachal Pradesh", district: "Kangra", provider: "himrideg-village" })));
+
 export function bookingVillageMatches(query, bias) {
   const text = normalized(query);
   if (text.length < 2) return [];
-  return BOOKING_VILLAGES.flatMap((place) => {
-    if (isKamleharRoadQuery(text, place)) {
+  return [...BOOKING_VILLAGES, ...KANDWARI_SEARCH].flatMap((place) => {
+    if (place.id === BOOKING_VILLAGES[0].id && isKamleharRoadQuery(text, place)) {
       const road = {
         ...place,
         id: place.id + "-kandwari-saperu-road",
@@ -60,7 +79,8 @@ export function bookingVillageMatches(query, bias) {
     const match = names(place).some((name) =>
       text === name || text === name + " 176061" ||
       (text.startsWith(name + " ") && /^(palampur|kangra|himachal pradesh)( |$)/.test(text.slice(name.length + 1))) ||
-      (name.startsWith(text) && (distanceKm == null || distanceKm <= 35))
+      (name.startsWith(text) && (place.type !== "School" || text.length >= 6) &&
+        (distanceKm == null || distanceKm <= 35))
     );
     return match ? [{ ...place, ...(distanceKm == null ? {} : { distanceKm }) }] : [];
   });
