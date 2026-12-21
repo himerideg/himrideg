@@ -1016,6 +1016,12 @@ const bookingSchema = new mongoose.Schema(
       default: null
     },
 
+    // Customer declared cash handed over. Only driver confirmation makes it Paid.
+    cashReportedAt: { type: Date, default: null },
+    cashReminderCount: { type: Number, default: 0, min: 0 },
+    cashReminderLastAt: { type: Date, default: null },
+    rideReleased: { type: Boolean, default: false },
+
     walletSettlementStatus: {
       type: String,
       enum: ["not_settled", "settling", "settled"],

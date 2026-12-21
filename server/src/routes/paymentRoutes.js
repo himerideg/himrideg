@@ -85,6 +85,10 @@ router.post("/failed", markPaymentFailed);
 
 /* Customer selects cash; driver will confirm after receiving cash */
 router.post("/cash-select", selectCashPayment);
+const { reportCashPayment } = require("../controllers/cashReportController");
+router.post("/cash-report", reportCashPayment);
+const { remindDriverForCash } = require("../controllers/cashReminderController");
+router.post("/cash-reminder", remindDriverForCash);
 
 /*
 |--------------------------------------------------------------------------

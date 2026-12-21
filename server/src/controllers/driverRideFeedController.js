@@ -148,7 +148,7 @@ async function repairDriverRideState(
     await Booking.findOne({
       _id: driver.currentRide,
       driver: driver._id
-    }).select("_id status paymentStatus driverReleasedUnpaidAt");
+    }).select("_id status paymentStatus driverReleasedUnpaidAt rideReleased");
 
   if (
     activeRide &&
@@ -156,7 +156,7 @@ async function repairDriverRideState(
       ACTIVE_DRIVER_RIDE_STATUSES.includes(activeRide.status) ||
       (activeRide.status === "completed" && activeRide.paymentStatus !== "paid"
         // ADD-ONLY V91: independently released unpaid ride does not block.
-        && !activeRide.driverReleasedUnpaidAt)
+        && !activeRide.driverReleasedUnpaidAt && !activeRide.rideReleased)
     )
   ) {
     /* Completed + unpaid is intentionally still busy until payment confirmation. */

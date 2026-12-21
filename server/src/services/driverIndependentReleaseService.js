@@ -130,7 +130,7 @@ function notifyRelease(booking, actor) {
     }).catch(() => {});
   }
 
-  if (sendPushToUser && customerId && booking.paymentStatus !== "paid") {
+  if (sendPushToUser && customerId && !booking.cashReportedAt && booking.paymentStatus !== "paid") {
     sendPushToUser(customerId, {
       title: "Ride payment pending",
       body: "Aapki ride complete hai. Payment app me 'My Rides' se kabhi bhi kar sakte hain.",
@@ -149,7 +149,7 @@ async function releaseDriverFromUnpaidRide({ bookingId, actor = "driver", actorI
   }
 
   const booking = await Booking.findById(bookingId).select(
-    "_id status paymentStatus driver customer driverReleasedUnpaidAt completedAt"
+    "_id status paymentStatus driver customer cashReportedAt driverReleasedUnpaidAt completedAt"
   );
 
   if (!booking) {
@@ -210,6 +210,7 @@ async function sweepStuckUnpaidDrivers() {
     status: "completed",
     paymentStatus: { $ne: "paid" },
     driverReleasedUnpaidAt: null,
+    rideReleased: { $ne: true },
     driver: { $ne: null },
     $or: [
       { completedAt: { $lte: cutoff } },

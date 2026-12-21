@@ -104,6 +104,13 @@ exports.getDirectDriverPaymentDetails = async (req, res) => {
       .populate("customer", "name");
 
     ensureCustomerOwner(req, booking);
+    if (booking.cashReportedAt && booking.paymentStatus !== "paid") {
+      return res.status(409).json({
+        success: false, code: "CASH_ALREADY_REPORTED",
+        message: "Cash has already been reported for this ride. Do not pay again."
+      });
+    }
+
     ensureCompletedUnpaid(booking);
 
     const driverId = idOf(booking.driver);
@@ -171,6 +178,13 @@ exports.claimDirectDriverPayment = async (req, res) => {
   try {
     const booking = await Booking.findById(req.body?.bookingId || req.params.bookingId);
     ensureCustomerOwner(req, booking);
+    if (booking.cashReportedAt && booking.paymentStatus !== "paid") {
+      return res.status(409).json({
+        success: false, code: "CASH_ALREADY_REPORTED",
+        message: "Cash has already been reported for this ride. Do not pay again."
+      });
+    }
+
     ensureCompletedUnpaid(booking);
 
     const payment = await DirectDriverPayment.findOne({ booking: booking._id });

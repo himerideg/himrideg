@@ -352,6 +352,13 @@ async function createPaymentOrder(req, res) {
     }
 
     requireCustomerOwner(booking, req);
+    if (booking.cashReportedAt && booking.paymentStatus !== "paid") {
+      return res.status(409).json({
+        success: false, code: "CASH_ALREADY_REPORTED",
+        message: "Cash has already been reported for this ride. Do not pay again."
+      });
+    }
+
 
     if (booking.paymentStatus === "paid") {
       return res.status(200).json({
@@ -616,6 +623,13 @@ async function selectPaymentPlan(req, res) {
     }
 
     requireCustomerOwner(booking, req);
+    if (booking.cashReportedAt && booking.paymentStatus !== "paid") {
+      return res.status(409).json({
+        success: false, code: "CASH_ALREADY_REPORTED",
+        message: "Cash has already been reported for this ride. Do not pay again."
+      });
+    }
+
 
     if (!isFareLocked(booking)) {
       return res.status(409).json({
@@ -754,6 +768,13 @@ async function selectPaymentMethod(req, res) {
     }
 
     requireCustomerOwner(booking, req);
+    if (booking.cashReportedAt && booking.paymentStatus !== "paid") {
+      return res.status(409).json({
+        success: false, code: "CASH_ALREADY_REPORTED",
+        message: "Cash has already been reported for this ride. Do not pay again."
+      });
+    }
+
 
     if (booking.paymentStatus === "paid") {
       return res.status(409).json({

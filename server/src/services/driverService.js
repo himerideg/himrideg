@@ -174,7 +174,8 @@ async function getAvailabilityBlockingRide(driverId) {
         },
         // ADD-ONLY V91: driver ne khud release kiya / auto-release hua to
         // unpaid completed ride ab driver ko block nahi karti.
-        driverReleasedUnpaidAt: null
+        driverReleasedUnpaidAt: null,
+        rideReleased: { $ne: true }
       }
     ]
   })

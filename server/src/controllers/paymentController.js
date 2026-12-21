@@ -287,6 +287,13 @@ exports.createPaymentOrder = async (req, res) => {
     const booking = await Booking.findById(bookingId);
     if (!booking) return res.status(404).json({ success: false, message: "Booking nahi mili" });
     ensureOwner(req, booking);
+    if (booking.cashReportedAt && booking.paymentStatus !== "paid") {
+      return res.status(409).json({
+        success: false, code: "CASH_ALREADY_REPORTED",
+        message: "Cash has already been reported for this ride. Do not pay again."
+      });
+    }
+
 
     if (!canPayOnlineNow(booking)) {
       return res.status(400).json({
@@ -549,6 +556,13 @@ exports.selectCashPayment = async (req, res) => {
     const booking = await Booking.findById(bookingId);
     if (!booking) return res.status(404).json({ success: false, message: "Booking nahi mili" });
     ensureOwner(req, booking);
+    if (booking.cashReportedAt && booking.paymentStatus !== "paid") {
+      return res.status(409).json({
+        success: false, code: "CASH_ALREADY_REPORTED",
+        message: "Cash has already been reported for this ride. Do not pay again."
+      });
+    }
+
 
     if (booking.status !== "completed") {
       return res.status(400).json({ success: false, message: "Cash payment ride complete hone ke baad select karo" });
@@ -876,7 +890,7 @@ exports.confirmOnlinePaymentReceipt = async (req, res) => {
 exports.getPaymentStatus = async (req, res) => {
   try {
     const booking = await Booking.findById(req.params.bookingId).select(
-      "customer driver payment paymentMethod paymentStatus paymentChoiceAfterRide razorpayOrderId razorpayPaymentId paidAt paymentFailedAt paymentFailureReason paymentAttemptCount cashSelectedAt finalFare driverOfferedFare estimatedFare fare platformCommissionAmount driverPayableAmount walletSettlementStatus walletSettledAt status"
+      "customer driver payment paymentMethod paymentStatus paymentChoiceAfterRide razorpayOrderId razorpayPaymentId paidAt paymentFailedAt paymentFailureReason paymentAttemptCount cashSelectedAt cashReportedAt cashReminderCount cashReminderLastAt rideReleased finalFare driverOfferedFare estimatedFare fare platformCommissionAmount driverPayableAmount walletSettlementStatus walletSettledAt status"
     );
     if (!booking) return res.status(404).json({ success: false, message: "Booking nahi mili" });
 
