@@ -602,6 +602,7 @@ async function getDriverRideFeed(
           };
 
     const filter = {
+      historyArchivedAt: null,
       $or: [
         assignedRideFilter,
         availableRideFilter

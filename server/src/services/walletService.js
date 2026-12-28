@@ -52,9 +52,9 @@ async function settleRidePayment(bookingOrId) {
   // ADD-ONLY: Prepaid payment can be paid before ride completion, but driver
   // earning/commission settlement must wait until the service (ride) completes.
   const settlementGate = await Booking.findById(bookingId).select(
-    "status paymentStatus walletSettlementStatus driver"
+    "status paymentStatus walletSettlementStatus driver historyArchivedAt"
   );
-  if (!settlementGate || settlementGate.paymentStatus !== "paid") {
+  if (!settlementGate || settlementGate.historyArchivedAt || settlementGate.paymentStatus !== "paid") {
     return settlementGate;
   }
   if (settlementGate.status !== "completed") {

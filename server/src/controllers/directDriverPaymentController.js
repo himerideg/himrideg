@@ -23,6 +23,7 @@ function sendError(res,error) {
 }
 function validateBooking(booking) {
   if (!booking) throw fail(404,"BOOKING_NOT_FOUND","Booking not found.");
+  if (booking.historyArchivedAt) throw fail(409,"TRIAL_HISTORY_ARCHIVED","This trial ride is archived. Contact admin for receipt review.");
   if (booking.status !== "completed" || !idOf(booking.driver) || positiveFare(booking) <= 0)
     throw fail(409,"RIDE_NOT_COMPLETED","A completed ride with locked fare and assigned driver is required.");
 }

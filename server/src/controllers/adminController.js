@@ -563,10 +563,11 @@ async function getAdminDashboard(
         }),
 
         Booking.countDocuments(
-          {}
+          { historyArchivedAt: null }
         ),
 
         Booking.countDocuments({
+          historyArchivedAt: null,
           status: {
             $in: [
               "pending",
@@ -576,6 +577,7 @@ async function getAdminDashboard(
         }),
 
         Booking.countDocuments({
+          historyArchivedAt: null,
           status: {
             $in: [
               "driver_assigned",
@@ -591,11 +593,13 @@ async function getAdminDashboard(
         }),
 
         Booking.countDocuments({
+          historyArchivedAt: null,
           status:
             "completed"
         }),
 
         Booking.countDocuments({
+          historyArchivedAt: null,
           status:
             "cancelled"
         })

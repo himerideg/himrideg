@@ -210,6 +210,7 @@ async function sweepStuckUnpaidDrivers() {
   const cutoff = new Date(Date.now() - minutes * 60 * 1000);
 
   const candidates = await Booking.find({
+    historyArchivedAt: null,
     status: "completed",
     paymentStatus: { $ne: "paid" },
     driverReleasedUnpaidAt: null,

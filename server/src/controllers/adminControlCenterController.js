@@ -178,9 +178,9 @@ async function getSummary(req, res, next) {
       User.countDocuments({ role: "driver", isOnline: true, accountStatus: { $ne: "deleted" } }),
       User.countDocuments({ role: "driver", accountStatus: { $ne: "deleted" }, $or: [{ accountStatus: "blocked" }, { isBlocked: true }] }),
       User.countDocuments({ role: "driver", accountStatus: "deleted" }),
-      Booking.countDocuments({ createdAt: { $gte: today } }),
-      Booking.countDocuments({ status: "completed", completedAt: { $gte: today } }),
-      Booking.countDocuments({ status: "cancelled", updatedAt: { $gte: today } }),
+      Booking.countDocuments({ historyArchivedAt:null, createdAt: { $gte: today } }),
+      Booking.countDocuments({ historyArchivedAt:null, status: "completed", completedAt: { $gte: today } }),
+      Booking.countDocuments({ historyArchivedAt:null, status: "cancelled", updatedAt: { $gte: today } }),
       Booking.countDocuments({ status: { $in: ["driver_assigned", "accepted", "fare_offered", "negotiating", "fare_accepted", "driver_arriving", "driver_arrived", "started"] } }),
       Complaint.countDocuments({ status: { $in: ["open", "reviewing"] } }),
       Complaint.countDocuments({ status: { $in: ["open", "reviewing"] }, severity: "high" }),
@@ -230,7 +230,7 @@ async function listUsers(req, res, next) {
         ? Complaint.aggregate([{ $match: { driver: { $in: ids } } }, { $group: { _id: "$driver", total: { $sum: 1 }, open: { $sum: { $cond: [{ $in: ["$status", ["open", "reviewing"]] }, 1, 0] } } } }])
         : Complaint.aggregate([{ $match: { customer: { $in: ids } } }, { $group: { _id: "$customer", total: { $sum: 1 }, open: { $sum: 0 } } }]),
       Booking.aggregate([
-        { $match: role === "driver" ? { driver: { $in: ids } } : { customer: { $in: ids } } },
+        { $match: { historyArchivedAt:null, ...(role === "driver" ? { driver: { $in: ids } } : { customer: { $in: ids } }) } },
         { $group: { _id: role === "driver" ? "$driver" : "$customer", total: { $sum: 1 }, completed: { $sum: { $cond: [{ $eq: ["$status", "completed"] }, 1, 0] } } } }
       ])
     ]);
@@ -336,7 +336,7 @@ async function getUserOverview(req, res, next) {
 
     if (userStatusOf(user) === "deleted") return res.status(200).json({ success: true, data: { user: deletedUserMarker(user), stats: {}, recentRides: [], complaints: [], deletionRequests: [] } });
     const isDriver = user.role === "driver";
-    const rideMatch = isDriver ? { driver: user._id } : { customer: user._id };
+    const rideMatch = { historyArchivedAt:null, ...(isDriver ? { driver: user._id } : { customer: user._id }) };
 
     const [complaints, rideStats, recentRides, ratingStats, deletionRequests] = await Promise.all([
       Complaint.find(isDriver ? { driver: user._id } : { customer: user._id })
