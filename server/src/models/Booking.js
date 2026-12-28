@@ -689,6 +689,7 @@ const bookingSchema = new mongoose.Schema(
       index: true
     },
 
+    rideWorkflowVersion: { type: String, default: null, index: true },
     tripType: { type: String, enum: ["one_way", "round_trip"], default: "one_way" },
     scheduleActivatedAt: { type: Date, default: null, index: true },
     scheduleCustomer5hAt: { type: Date, default: null },

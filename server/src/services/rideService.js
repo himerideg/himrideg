@@ -1142,6 +1142,7 @@ async function createRideUnlocked({
 
       bookingMode:
         normalizedBookingMode,
+      rideWorkflowVersion: lifecycle.WORKFLOW_VERSION,
       tripType: tripType === "round_trip" ? "round_trip" : "one_way",
 
       riderFor:
@@ -4196,7 +4197,7 @@ async function expireBooking(bookingId,now=new Date()) {
 async function sweepBookingLifecycle({now=new Date()}={}) {
   const expired=await Booking.find({...lifecycle.dueForExpiration(now),paymentStatus:{$ne:"paid"}}).select("_id").limit(100);
   for(const row of expired) await expireBooking(row._id,now);
-  const candidates=await Booking.find({bookingMode:"schedule",status:{$in:lifecycle.BEFORE_START},travelDate:{$gt:new Date(+now-lifecycle.DAY),$lte:new Date(+now+5*lifecycle.HOUR)}}).sort({travelDate:1}).limit(100);
+  const candidates=await Booking.find({rideWorkflowVersion:lifecycle.WORKFLOW_VERSION,bookingMode:"schedule",status:{$in:lifecycle.BEFORE_START},travelDate:{$gt:new Date(+now-lifecycle.DAY),$lte:new Date(+now+5*lifecycle.HOUR)}}).sort({travelDate:1}).limit(100);
   for(const row of candidates) {
     const remaining=+new Date(row.travelDate)-+now;
     if(remaining>0){

@@ -6,6 +6,7 @@ test("future schedule not active until explicit activation; legacy started is ph
  a.equal(p.isUpcoming({bookingMode:"schedule",status:"started"}),false);
 });
 test("expiration only unaccepted now and not-started schedule after 24h",()=>{
+ a.equal(p.dueForExpiration(now).rideWorkflowVersion,p.WORKFLOW_VERSION);
  const [instant,schedule]=p.dueForExpiration(now).$or;
  a.equal(+instant.createdAt.$lte,+now-day);a.deepEqual(instant.status.$in,["pending","searching_driver"]);a.equal(instant.driver,null);
  a.equal(+schedule.travelDate.$lte,+now-day);a.equal(schedule.startedAt,null);a.ok(!schedule.status.$in.includes("started"));
