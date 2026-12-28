@@ -1272,7 +1272,7 @@ async function getMyRides({
       100
     );
 
-  const filter = {};
+  const filter = { historyArchivedAt: null };
 
   if (role === "customer") {
     filter.customer =

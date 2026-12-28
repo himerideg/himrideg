@@ -1,3 +1,4 @@
+import AdminTrialHistoryArchive from "../components/AdminTrialHistoryArchive";
 /* V117_RIDE_WORKFLOW */
 import AdminAppUpdates from "../components/AdminAppUpdates";
 import React,{useEffect,useMemo,useState}from"react";
@@ -1823,6 +1824,7 @@ function AdminDashboard({
 
           {activeSection==="bookings"&&(
             <section className="adminPanel adminFullPanel">
+              <AdminTrialHistoryArchive onChanged={()=>Promise.all([loadAdminData?.(),loadBookings?.()])}/>
               <div className="adminPanelHeading bookingHeading">
                 <div>
                   <span>RIDE MANAGEMENT</span>

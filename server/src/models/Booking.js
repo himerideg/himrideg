@@ -689,6 +689,9 @@ const bookingSchema = new mongoose.Schema(
       index: true
     },
 
+    historyArchivedAt: { type: Date, default: null, index: true },
+    historyArchiveBatchId: { type: String, default: null, index: true },
+    historyArchivedBy: { type: mongoose.Schema.Types.ObjectId, default: null },
     rideWorkflowVersion: { type: String, default: null, index: true },
     tripType: { type: String, enum: ["one_way", "round_trip"], default: "one_way" },
     scheduleActivatedAt: { type: Date, default: null, index: true },

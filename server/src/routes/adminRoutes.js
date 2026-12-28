@@ -73,6 +73,11 @@ router.post(
 */
 
 router.use(protect);
+const trialHistory = require("../controllers/trialHistoryArchiveController");
+router.get("/trial-history/preview", trialHistory.preview);
+router.get("/trial-history/batches", trialHistory.listBatches);
+router.post("/trial-history/archive", trialHistory.archive);
+router.post("/trial-history/batches/:batchId/restore", trialHistory.restore);
 const appReleases = require("../controllers/appReleaseController");
 router.get("/app-releases", appReleases.listReleases);
 router.put("/app-releases/:appRole", appReleases.saveRelease);
