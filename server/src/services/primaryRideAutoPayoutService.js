@@ -256,6 +256,8 @@ async function processPrimaryRideAutoPayouts(limit = 10) {
 
   const bookings = await Booking.find({
     paymentMethod: "online",
+    "payment.gateway": { $ne: "driver_upi" },
+    razorpayPaymentId: { $exists: true, $nin: [null,""] },
     paymentStatus: "paid",
     status: "completed",
     walletSettlementStatus: "settled",

@@ -24,6 +24,10 @@ import {
 } from "./api";
 
 import { getRoadRoute } from "./locationService";
+import { normalizeRouteOptions } from "./routeAlternatives";
+import RouteChoices from "./components/RouteChoices";
+import { chooseRideFix, keepTrustedRideFix, normalizeRideFix } from "./rideLiveLocation";
+import { useAssignedRideFix } from "./hooks/useRideGps";
 // V102 ADD-ONLY: Google map base layer
 import V102GoogleBaseLayer from "./components/V102GoogleBaseLayer";
 // V104 ADD-ONLY: Google-style live car
@@ -270,14 +274,13 @@ function FitMapBounds({
       ...(tripRoute || []),
     ];
 
-    const points =
-      routePoints.length > 1
-        ? routePoints
-        : [
-            pickupPosition,
-            dropPosition,
-            driverPosition,
-          ].filter(Boolean);
+    /* V75_ALWAYS_INCLUDE_DESTINATION_IN_BOUNDS */
+    const points = [
+      ...routePoints,
+      pickupPosition,
+      dropPosition,
+      driverPosition,
+    ].filter(Boolean);
 
     if (!points.length) {
       return;
@@ -358,6 +361,7 @@ async function fetchRoadRoute(
       },
       {
         signal,
+        alternatives: true,
       }
     );
 
@@ -382,6 +386,7 @@ async function fetchRoadRoute(
         distanceKm: Number(managedRoute.distanceKm || 0),
         durationSeconds: Number(managedRoute.durationMinutes || 0) * 60,
         provider: managedRoute.provider || "geoapify",
+        options: normalizeRouteOptions(managedRoute),
       };
     }
   } catch (managedError) {
@@ -507,11 +512,20 @@ function openGoogleMaps(
   );
 }
 
-function DriverRideMap({ ride }) {
-  const [
-    driverPosition,
-    setDriverPosition,
-  ] = useState(null);
+function DriverRideMap({ ride, assignedToMe = false }) {
+  const rideId = String(ride?._id || ride?.id || ride?.bookingId || "");
+  const started = String(ride?.status || "").toLowerCase() === "started";
+  const reportedLocation = [ride?.driverLocation, ride?.driver?.currentLocation]
+    .find((location) => normalizeRideFix(location)) || null;
+  const assignedFix = useAssignedRideFix(rideId, reportedLocation, assignedToMe);
+  const [localFix, setLocalFix] = useState(null);
+  const [fixClock, setFixClock] = useState(Date.now);
+  const [pickupOptions,setPickupOptions]=useState([]);
+  const [tripOptions,setTripOptions]=useState([]);
+  const [routeChoice,setRouteChoice]=useState(0);
+  const selectedFix = chooseRideFix(localFix, assignedFix, fixClock);
+  const driverPosition = useMemo(() => selectedFix ? [selectedFix.latitude, selectedFix.longitude] : null,
+    [selectedFix?.latitude, selectedFix?.longitude]);
 
   const [
     locationError,
@@ -569,6 +583,16 @@ function DriverRideMap({ ride }) {
     );
 
   useEffect(() => {
+    setPickupRoute([]);
+    setTripRoute([]);
+    setPickupOptions([]);
+    setTripOptions([]);
+    setRouteChoice(0);
+    setPickupInfo({ distanceKm: 0, durationSeconds: 0 });
+    setTripInfo({ distanceKm: 0, durationSeconds: 0 });
+  }, [rideId, started]);
+
+  useEffect(() => {
     if (!navigator.geolocation) {
       setLocationError(
         "Browser location support nahi karta."
@@ -580,11 +604,13 @@ function DriverRideMap({ ride }) {
     const watchId =
       navigator.geolocation.watchPosition(
         (position) => {
-          setDriverPosition([
-            position.coords.latitude,
-            position.coords.longitude,
-          ]);
-
+          const fix = normalizeRideFix(position);
+          if (!fix) {
+            setLocationError("Waiting for an accurate GPS signal…");
+            return;
+          }
+          setLocalFix((old) => keepTrustedRideFix(old, fix));
+          setFixClock(Date.now());
           setLocationError("");
         },
 
@@ -610,19 +636,20 @@ function DriverRideMap({ ride }) {
         }
       );
 
+    const clock = window.setInterval(() => setFixClock(Date.now()), 5000);
     return () => {
-      navigator.geolocation.clearWatch(
-        watchId
-      );
+      navigator.geolocation.clearWatch(watchId);
+      window.clearInterval(clock);
     };
   }, []);
 
   useEffect(() => {
     if (
-      !driverPosition ||
+      started || !driverPosition ||
       !pickupPosition
     ) {
-      /* Keep last visible pickup route during transient GPS reconnects. */
+      setPickupRoute([]);
+      setPickupOptions([]);
       setPickupInfo({
         distanceKm: 0,
         durationSeconds: 0,
@@ -646,9 +673,9 @@ function DriverRideMap({ ride }) {
             controller.signal
           );
 
-        setPickupRoute(
-          result?.positions || []
-        );
+        if (controller.signal.aborted) return;
+        setPickupOptions(result?.options || []);
+        setPickupRoute(result?.positions || []);
 
         setPickupInfo({
           distanceKm:
@@ -669,7 +696,7 @@ function DriverRideMap({ ride }) {
           );
         }
       } finally {
-        setRouteLoading(false);
+        if (!controller.signal.aborted) setRouteLoading(false);
       }
     };
 
@@ -679,18 +706,21 @@ function DriverRideMap({ ride }) {
       controller.abort();
     };
   }, [
+    rideId, started,
     driverPosition?.[0],
     driverPosition?.[1],
     pickupPosition?.[0],
     pickupPosition?.[1],
   ]);
 
+  const tripStart = started ? driverPosition : pickupPosition;
   useEffect(() => {
     if (
-      !pickupPosition ||
+      !tripStart ||
       !dropPosition
     ) {
       setTripRoute([]);
+      setTripOptions([]);
 
       setTripInfo({
         distanceKm: 0,
@@ -710,14 +740,14 @@ function DriverRideMap({ ride }) {
 
         const result =
           await fetchRoadRoute(
-            pickupPosition,
+            tripStart,
             dropPosition,
             controller.signal
           );
 
-        setTripRoute(
-          result?.positions || []
-        );
+        if (controller.signal.aborted) return;
+        setTripOptions(result?.options || []);
+        setTripRoute(result?.positions || []);
 
         setTripInfo({
           distanceKm:
@@ -738,7 +768,7 @@ function DriverRideMap({ ride }) {
           );
         }
       } finally {
-        setRouteLoading(false);
+        if (!controller.signal.aborted) setRouteLoading(false);
       }
     };
 
@@ -748,12 +778,19 @@ function DriverRideMap({ ride }) {
       controller.abort();
     };
   }, [
-    pickupPosition?.[0],
-    pickupPosition?.[1],
+    rideId, started,
+    tripStart?.[0],
+    tripStart?.[1],
     dropPosition?.[0],
     dropPosition?.[1],
   ]);
 
+  const routeOptions=started?tripOptions:pickupOptions;
+  const selectedOption=routeOptions[routeChoice]||routeOptions[0]||null;
+  const activePickupRoute=!started&&selectedOption?selectedOption.coordinates:pickupRoute;
+  const activeTripRoute=started&&selectedOption?selectedOption.coordinates:tripRoute;
+  const activePickupInfo=!started&&selectedOption?{distanceKm:selectedOption.distanceKm,durationSeconds:selectedOption.durationMinutes*60}:pickupInfo;
+  const activeTripInfo=started&&selectedOption?{distanceKm:selectedOption.distanceKm,durationSeconds:selectedOption.durationMinutes*60}:tripInfo;
   const mapCenter =
     driverPosition ||
     pickupPosition ||
@@ -858,9 +895,9 @@ function DriverRideMap({ ride }) {
         </article>
       </div>
 
-      {locationError && (
-        <div className="driverMapMessage error">
-          {locationError}
+      {!selectedFix && (
+        <div className="driverMapMessage warning">
+          {locationError || "Waiting for accurate driver GPS. Pickup distance and ETA are unavailable."}
         </div>
       )}
 
@@ -874,7 +911,7 @@ function DriverRideMap({ ride }) {
         <MapContainer
           center={mapCenter}
           zoom={13}
-          scrollWheelZoom
+          scrollWheelZoom={false}
           className="driverRideMap"
         >
           <TileLayer
@@ -940,29 +977,29 @@ function DriverRideMap({ ride }) {
 
           {/* V104: Google-style live car */}
           {driverPosition && (
-            <V104LiveCar follow position={driverPosition} label="Aapki current location" />
+            <V104LiveCar position={driverPosition} heading={selectedFix?.heading} speed={selectedFix?.speed} accuracy={selectedFix?.accuracy} label="Current driver location" />
           )}
 
-          {/* V113: navigation mode (car up, map rotates, zoom 18) — pickup, then drop */}
+          {/* North-up auto-follow; only the live car rotates. */}
           <V113NavMap
             active={Boolean(driverPosition && ride)}
-            etaTitle={
-              String(ride?.status || "").toLowerCase() === "started"
-                ? `Drop tak ${formatDuration(tripInfo?.durationSeconds)}`
-                : `Pickup tak ${formatDuration(pickupInfo?.durationSeconds)}`
-            }
-            etaSub={
-              String(ride?.status || "").toLowerCase() === "started"
-                ? formatDistance(tripInfo?.distanceKm)
-                : formatDistance(pickupInfo?.distanceKm)
-            }
+            overviewPositions={[...activePickupRoute, ...activeTripRoute, pickupPosition, dropPosition].filter(Boolean)}
+            etaTitle={!selectedFix
+              ? ""
+              : started
+                ? `Destination · ${formatDuration(activeTripInfo?.durationSeconds)}`
+                : `Pickup · ${formatDuration(activePickupInfo?.durationSeconds)}`}
+            etaSub={!selectedFix ? "" : started
+              ? formatDistance(activeTripInfo?.distanceKm)
+              : formatDistance(activePickupInfo?.distanceKm)}
           />
 
-          {pickupRoute.length >
+          {routeOptions.filter((_,i)=>i!==(routeOptions[routeChoice]?routeChoice:0)).map((r,i)=><Polyline key={"alt-"+i} positions={r.coordinates} pathOptions={{color:"#94a3b8",weight:4,opacity:.75}} />)}
+          {activePickupRoute.length >
             1 && (
             <Polyline
               positions={
-                pickupRoute
+                activePickupRoute
               }
               pathOptions={{
                 color: "#2563eb",
@@ -972,12 +1009,12 @@ function DriverRideMap({ ride }) {
             />
           )}
 
-          {tripRoute.length >
+          {activeTripRoute.length >
             1 && (
             <Polyline
               positions={tripRoute}
               pathOptions={{
-                color: "#f5b700",
+                color: started ? "#2563eb" : "#f5b700",
                 weight: 6,
                 opacity: 0.95,
               }}
@@ -985,6 +1022,7 @@ function DriverRideMap({ ride }) {
           )}
         </MapContainer>
       </div>
+      <RouteChoices routes={routeOptions} selected={routeOptions[routeChoice]?routeChoice:0} onSelect={setRouteChoice}/>
 
       <div className="driverMapLocations">
         <article>

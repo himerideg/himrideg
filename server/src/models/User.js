@@ -607,6 +607,11 @@ const driverProfileSchema =
         default: null
       },
 
+      termsVersion: {
+        type: String,
+        default: ""
+      },
+
       rating: {
         type: Number,
         min: 0,

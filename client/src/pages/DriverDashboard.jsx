@@ -1,3 +1,6 @@
+/* V117_RIDE_WORKFLOW */
+/* V116_TRUSTED_ACTIVE_RIDE_GPS */
+import DriverTermsNotice from "../components/DriverTermsNotice";
 import React, {
   useCallback,
   useEffect,
@@ -25,6 +28,8 @@ import { playHimRideGEventSound, playHimRideGSound } from "../utils/himridegSoun
 
 import DriverLocationTracker from "../DriverLocationTracker";
 import DriverRideMap from "../DriverRideMap";
+import DriverDirectPaymentQueue from "../components/DriverDirectPaymentQueue";
+import { isUpcomingScheduled,isReservedScheduled,driverReleased,directPending,cashReported,onRoad,scheduleLabel,scheduleReminderLabel,lockedFare as v117LockedFare } from "../rideWorkflow";
 // V91 fix: driver ko bina ride ke bhi apna live map dikhe
 import DriverIdleMap from "../components/DriverIdleMap";
 // ADD-ONLY V92: account delete request
@@ -35,9 +40,19 @@ import DriverWarnings from "../components/DriverWarnings";
 import DriverPaymentModal from "../components/DriverPaymentModal";
 // V113 ADD-ONLY: driver Confirm Payment (Online / Offline)
 import V113DriverPaymentConfirm from "../components/V113DriverPaymentConfirm";
+import DriverPayoutSettingsPanel from "../components/DriverPayoutSettingsPanel";
+import DriverHistoryHub from "../components/DriverHistoryHub";
+import DriverEarningsPlatformPanel from "../components/DriverEarningsPlatformPanel";
+import DriverPlatformFeePrompt from "../components/DriverPlatformFeePrompt";
+import useDriverPlatformFee from "../hooks/useDriverPlatformFee";
 import ResponseTimeoutBadge from "../components/ResponseTimeoutBadge";
 
 import "../driver-dashboard.css";
+import "../driver-mobile-app-parity.css";
+// V90_DRIVER_IMPORTS
+import WebLanguagePicker from "../i18n/WebLanguagePicker";
+import { useAppLanguage } from "../i18n/AppLanguageProvider";
+import "../i18n/v90-dashboard-language.css";
 import "../payment-modal.css";
 // ADD-ONLY V91: visibility + profile styles (loads last)
 import "../v91-visibility.css";
@@ -481,20 +496,7 @@ function getEstimatedFare(ride) {
     : 0;
 }
 
-function getFinalFare(ride) {
-  const fare =
-    ride?.finalFare ??
-    ride?.fare?.finalFare ??
-    ride?.driverOfferedFare ??
-    ride?.customerCounterFare ??
-    0;
-
-  const numericFare = Number(fare);
-
-  return Number.isFinite(numericFare)
-    ? numericFare
-    : 0;
-}
+function getFinalFare(ride){return v117LockedFare(ride);}
 
 /*
 |--------------------------------------------------------------------------
@@ -590,7 +592,7 @@ function isWaitingForPaymentRide(ride) {
 
   // ADD-ONLY V91: driver ne ride close kar di / auto-release — ab driver ke
   // liye waiting state nahi (customer ka payment pending rehta hai).
-  if (ride?.driverReleasedUnpaidAt) {
+  if (driverReleased(ride) || directPending(ride) || isUpcomingScheduled(ride)) {
     return false;
   }
 
@@ -638,6 +640,8 @@ function isLegacyCashPendingRide(ride) {
 }
 
 function canConfirmCashForRide(ride) {
+  if(directPending(ride)||isRidePaymentPaid(ride))return false;
+  if(cashReported(ride)&&String(ride?.status)==="completed"&&isFinalFareLocked(ride))return true;
   /*
   |------------------------------------------------------------------------
   | V62 ADD-ONLY — Driver cash confirmation is independent of customer UI
@@ -1572,10 +1576,12 @@ function WithdrawalForm({ balance, onSuccess }) {
    ADD-ONLY: Real RazorpayX Instant + Scheduled Payout
    Legacy admin withdrawal form above remains untouched.
    ========================================================================== */
-function InstantPayoutForm({ balance, walletData, onSuccess }) {
+function InstantPayoutForm({ balance, walletData, onSuccess, onOpenPaymentSettings }) {
+  const payoutMethods = Array.isArray(walletData?.payoutMethods) ? walletData.payoutMethods : [];
+  const primaryPayoutMethod = payoutMethods.find((item) => item?.isPrimary) || null;
   const saved = walletData?.savedPayout || {};
   const settings = walletData?.payoutSettings || {};
-  const [method, setMethod] = React.useState(saved.preferredMethod || "upi");
+  const [method, setMethod] = React.useState(primaryPayoutMethod?.type || saved.preferredMethod || "upi");
   const [amount, setAmount] = React.useState("");
   const [upiId, setUpiId] = React.useState(saved.upiId || "");
   const [bankName, setBankName] = React.useState(saved.bankName || "");
@@ -1594,7 +1600,7 @@ function InstantPayoutForm({ balance, walletData, onSuccess }) {
   const [detailsOpen, setDetailsOpen] = React.useState(!hasSavedPayoutDetails);
 
   React.useEffect(() => {
-    setMethod(saved.preferredMethod || "upi");
+    setMethod(primaryPayoutMethod?.type || saved.preferredMethod || "upi");
     setUpiId(saved.upiId || "");
     setBankName(saved.bankName || "");
     setAccountHolderName(saved.accountHolderName || "");
@@ -1602,7 +1608,7 @@ function InstantPayoutForm({ balance, walletData, onSuccess }) {
     setAutoEnabled(Boolean(settings.autoPayoutEnabled));
     setFrequency(settings.autoPayoutFrequency || "weekly");
     setAutoMinimum(String(settings.autoPayoutMinimum || 500));
-  }, [saved.preferredMethod, saved.upiId, saved.bankName, saved.accountHolderName, saved.ifsc, settings.autoPayoutEnabled, settings.autoPayoutFrequency, settings.autoPayoutMinimum]);
+  }, [primaryPayoutMethod?.type, saved.preferredMethod, saved.upiId, saved.bankName, saved.accountHolderName, saved.ifsc, settings.autoPayoutEnabled, settings.autoPayoutFrequency, settings.autoPayoutMinimum]);
 
   React.useEffect(() => {
     if (hasSavedPayoutDetails) {
@@ -1660,25 +1666,30 @@ function InstantPayoutForm({ balance, walletData, onSuccess }) {
       setMsg({ text: `Balance sirf ₹${balance.toFixed(0)} hai.`, type: "error" });
       return;
     }
-    if (method === "upi" && !upiId.trim()) {
-      setMsg({ text: "UPI ID save/enter karo.", type: "error" });
+    if (!primaryPayoutMethod && method === "upi" && !upiId.trim()) {
+      setMsg({ text: "Primary UPI/Bank account select karo ya UPI ID save karo.", type: "error" });
       return;
     }
-    if (method === "bank" && !saved.maskedAccount && (!accountNumber.trim() || !ifsc.trim())) {
-      setMsg({ text: "Bank details save karo.", type: "error" });
+    if (!primaryPayoutMethod && method === "bank" && !saved.maskedAccount && (!accountNumber.trim() || !ifsc.trim())) {
+      setMsg({ text: "Primary bank account select karo ya bank details save karo.", type: "error" });
       return;
     }
     setSubmitting(true);
     try {
-      const payload = {
-        amount: amt,
-        method,
-        upiId: method === "upi" ? upiId.trim() : "",
-        bankName: method === "bank" ? bankName.trim() : "",
-        accountHolderName: method === "bank" ? accountHolderName.trim() : "",
-        accountNumber: method === "bank" ? accountNumber.trim() : "",
-        ifsc: method === "bank" ? ifsc.trim() : ""
-      };
+      const payload = primaryPayoutMethod
+        ? {
+            amount: amt,
+            payoutMethodId: primaryPayoutMethod.id || primaryPayoutMethod._id
+          }
+        : {
+            amount: amt,
+            method,
+            upiId: method === "upi" ? upiId.trim() : "",
+            bankName: method === "bank" ? bankName.trim() : "",
+            accountHolderName: method === "bank" ? accountHolderName.trim() : "",
+            accountNumber: method === "bank" ? accountNumber.trim() : "",
+            ifsc: method === "bank" ? ifsc.trim() : ""
+          };
       const { data } = await api.post("/driver/wallet/withdraw", payload);
       setMsg({ text: data?.message || "Payout submit ho gaya!", type: "success" });
       setAmount("");
@@ -1693,6 +1704,23 @@ function InstantPayoutForm({ balance, walletData, onSuccess }) {
 
   return (
     <div className="withdrawalFormWrap">
+      <div className="driverPrimaryPayoutSummary">
+        <div>
+          <small>RECEIVING MONEY</small>
+          <strong>{primaryPayoutMethod ? "Primary Payout Account" : "Primary account required"}</strong>
+          <span>
+            {primaryPayoutMethod
+              ? primaryPayoutMethod.type === "bank"
+                ? `${primaryPayoutMethod.bankName || "Bank Account"} • ${primaryPayoutMethod.maskedAccount || "Account"} • ${primaryPayoutMethod.ifsc || "IFSC"}`
+                : `UPI • ${primaryPayoutMethod.upiId || "Saved UPI"}`
+              : "UPI & Payment Settings me bank/UPI add karke Primary select karein."}
+          </span>
+        </div>
+        <button type="button" onClick={() => onOpenPaymentSettings?.()}>
+          {primaryPayoutMethod ? "Manage" : "Add account"}
+        </button>
+      </div>
+
       <div style={{display:"flex",justifyContent:"space-between",gap:12,alignItems:"center",marginBottom:12,flexWrap:"wrap"}}>
         <strong>Saved payout details</strong>
         <span style={{fontSize:12,color:walletData?.payoutsEnabled ? "#22c55e" : "#f59e0b"}}>
@@ -1771,12 +1799,13 @@ function InstantPayoutForm({ balance, walletData, onSuccess }) {
       </div>
       {msg.text && <p className={`withdrawalMsg ${msg.type}`}>{msg.text}</p>}
       <button type="button" className="withdrawalSubmitBtn" onClick={handleSubmit} disabled={submitting || balance < 100 || !walletData?.payoutsEnabled}>
-        {submitting ? "Payout ho raha hai..." : `Instant Withdraw via ${method === "upi" ? "UPI" : "Bank"}`}
+        {submitting ? "Payout ho raha hai..." : `Withdraw to ${primaryPayoutMethod ? (primaryPayoutMethod.type === "bank" ? "Primary Bank" : "Primary UPI") : (method === "upi" ? "UPI" : "Bank")}`}
       </button>
       {balance < 100 && <p className="withdrawalMsg error">Minimum ₹100 balance chahiye.</p>}
     </div>
   );
 }
+
 
 function DriverDashboard({
   user,
@@ -1790,6 +1819,8 @@ function DriverDashboard({
   },
   updateDriverOnlineStatus
 }) {
+  // V90_DRIVER_LANGUAGE_HOOK
+  const v90Language = useAppLanguage();
   const currentUserId =
     getId(user);
 
@@ -1906,6 +1937,32 @@ function DriverDashboard({
     earningsOpen,
     setEarningsOpen
   ] = useState(false);
+
+  const [
+    payoutSettingsOpen,
+    setPayoutSettingsOpen
+  ] = useState(false);
+
+  const [
+    historyFilter,
+    setHistoryFilter
+  ] = useState("all");
+
+  /* V75_WEBSITE_PARITY_WIRED */
+  const [v75EarningsOpen, setV75EarningsOpen] = useState(false);
+  const [v75FeePromptOpen, setV75FeePromptOpen] = useState(false);
+  const v75PlatformFee = useDriverPlatformFee();
+
+  /* V76_TEST_MODE_PARITY */
+  const openV75RideRequest = useCallback((rideId) => {
+    if (v75PlatformFee.reminderRequired && !v75PlatformFee.testMode) {
+      setV75FeePromptOpen(true);
+    }
+
+    if (!v75PlatformFee.blocked) {
+      setSelectedRideId(rideId);
+    }
+  }, [v75PlatformFee.reminderRequired, v75PlatformFee.testMode, v75PlatformFee.blocked]);
 
   const [
     walletQrOpen,
@@ -2029,6 +2086,7 @@ function DriverDashboard({
   useEffect(() => {
     if (
       earningsOpen ||
+      payoutSettingsOpen ||
       (
         profileOpen &&
         profileTab === "wallet"
@@ -2038,6 +2096,7 @@ function DriverDashboard({
     }
   }, [
     earningsOpen,
+    payoutSettingsOpen,
     profileOpen,
     profileTab,
     loadWallet
@@ -2302,6 +2361,8 @@ function DriverDashboard({
           return;
         }
 
+        const assignedActive=localBookings.find(r=>ACTIVE_RIDE_STATUSES.includes(String(r.status))&&!isUpcomingScheduled(r)&&!driverReleased(r)&&getAssignedDriverId(r)===currentUserId);
+        if(assignedActive&&getId(assignedActive)!==getId(ride))return;
         const previewOnly =
           Boolean(
             payload?.previewOnly ||
@@ -2365,6 +2426,7 @@ function DriverDashboard({
           }
         }
 
+        if(previewOnly)return;
         playRequestSound();
 
         showNotice(
@@ -2632,6 +2694,7 @@ function DriverDashboard({
     };
 
     const handlePaymentCompleted = (payload = {}) => {
+      if(String(payload?.paymentStatus||payload?.payment?.status||payload?.booking?.paymentStatus||"").toLowerCase()!=="paid"){loadBookings?.();return;}
       const paidPayload = {
         ...payload,
         paymentStatus: "paid"
@@ -3590,6 +3653,16 @@ function DriverDashboard({
 
   const acceptRide =
     async (ride) => {
+      if(reservedScheduled&&!isUpcomingScheduled(ride,workflowNow)){showNotice("error","Your upcoming scheduled pickup reserves this hour. Ride Now is unavailable.");return;}
+      const v75FreshPlatformFee =
+        (await v75PlatformFee.refreshPlatformFee().catch(() => null)) ||
+        v75PlatformFee;
+
+      if (v75FreshPlatformFee.blocked) {
+        setV75FeePromptOpen(true);
+        return;
+      }
+
       if (!approved) {
         showNotice(
           "error",
@@ -3950,9 +4023,8 @@ function DriverDashboard({
           );
         }
 
-        setOtpRide(
-          updatedRide || ride
-        );
+        setOtpGeneratedRideIds(old=>new Set([...old,bookingId]));
+        setOtpRide(updatedRide || ride);
 
         // Plain OTP customer ke phone par hi dikhega. Driver customer se
         // OTP poochkar manually enter karega.
@@ -4562,6 +4634,20 @@ function DriverDashboard({
         )
     ).length;
 
+  const [workflowNow,setWorkflowNow]=useState(Date.now);
+  useEffect(()=>{const timer=window.setInterval(()=>setWorkflowNow(Date.now()),15000);return()=>window.clearInterval(timer)},[]);
+  const reservedScheduled=displayBookings.find(ride=>getAssignedDriverId(ride)===currentUserId&&isReservedScheduled(ride,workflowNow))||null;
+  const liveAssignedRide=displayBookings.find(ride=>ACTIVE_RIDE_STATUSES.includes(String(ride?.status||"").toLowerCase())&&ride.status!=="payment_pending"&&!isUpcomingScheduled(ride,workflowNow)&&!driverReleased(ride)&&getAssignedDriverId(ride)===currentUserId)||null;
+  const [otpGeneratedRideIds,setOtpGeneratedRideIds]=useState(()=>new Set());
+  useEffect(()=>{
+    const handle=(event)=>{const bid=String(event?.bookingId||"");if(!bid)return;setLocalBookings(old=>old.map(r=>getId(r)===bid?{...r,...event}:r));setDriverPaymentModalRide(old=>getId(old)===bid?null:old);loadBookings?.();};
+    socket.on("payment:cash-reported",handle);return()=>socket.off("payment:cash-reported",handle);
+  },[loadBookings]);
+
+  useEffect(() => {
+    if (liveAssignedRide && activeTab === "requests") setActiveTab("dashboard");
+  }, [liveAssignedRide, activeTab]);
+
   const requestRides =
     useMemo(
       () =>
@@ -4570,10 +4656,9 @@ function DriverDashboard({
             ![
               "completed",
               "cancelled",
-              "expired"
-            ].includes(
-              ride.status
-            )
+              "expired",
+              "payment_pending"
+            ].includes(ride.status) && !driverReleased(ride)
         ),
       [displayBookings]
     );
@@ -4592,6 +4677,7 @@ function DriverDashboard({
   const selectedRide =
     useMemo(
       () => {
+        if (liveAssignedRide) return liveAssignedRide;
         if (!selectedRideId) {
           return null;
         }
@@ -4608,7 +4694,8 @@ function DriverDashboard({
       [
         displayBookings,
         requestRides,
-        selectedRideId
+        selectedRideId,
+        liveAssignedRide
       ]
     );
 
@@ -4632,6 +4719,16 @@ function DriverDashboard({
 
   const tabRides =
     useMemo(() => {
+      if (liveAssignedRide && ["dashboard", "requests", "active"].includes(activeTab)) return [liveAssignedRide];
+      if (activeTab === "history") {
+        return displayBookings.filter((ride) => {
+          const status = String(ride?.status || "").toLowerCase();
+          if (historyFilter === "completed") return status === "completed";
+          if (historyFilter === "cancelled") return ["cancelled", "expired"].includes(status);
+          return ["completed", "cancelled", "expired"].includes(status);
+        });
+      }
+
       if (
         activeTab === "completed"
       ) {
@@ -4654,54 +4751,12 @@ function DriverDashboard({
         );
       }
 
-      if (activeTab === "scheduled") {
-        const now = Date.now();
-
-        return displayBookings.filter(
-          (ride) => {
-            const bookingMode = String(
-              ride?.bookingMode ||
-                ""
-            )
-              .trim()
-              .toLowerCase();
-
-            const travelTime = new Date(
-              ride?.travelDate ||
-                ride?.scheduledAt ||
-                0
-            ).getTime();
-
-            const terminal = [
-              "completed",
-              "cancelled",
-              "expired"
-            ].includes(
-              String(
-                ride?.status ||
-                  ""
-              ).toLowerCase()
-            );
-
-            return (
-              bookingMode ===
-                "schedule" &&
-              Number.isFinite(
-                travelTime
-              ) &&
-              travelTime > now &&
-              !terminal
-            );
-          }
-        );
-      }
+      if (activeTab === "scheduled") return displayBookings.filter(ride=>isUpcomingScheduled(ride,workflowNow)).sort((a,b)=>new Date(a.travelDate)-new Date(b.travelDate));
 
       if (activeTab === "active") {
         return displayBookings.filter(
           (ride) =>
-            ACTIVE_RIDE_STATUSES.includes(
-              ride.status
-            )
+            ACTIVE_RIDE_STATUSES.includes(ride.status)&&!isUpcomingScheduled(ride,workflowNow)&&!driverReleased(ride)
         );
       }
 
@@ -4733,12 +4788,16 @@ function DriverDashboard({
       );
     }, [
       activeTab,
-      displayBookings
+      historyFilter,
+      displayBookings,
+      liveAssignedRide,
+      workflowNow
     ]);
 
   const blockingCurrentRide =
     displayBookings.find(
       (ride) =>
+        !isUpcomingScheduled(ride,workflowNow)&&!driverReleased(ride)&&
         ACTIVE_RIDE_STATUSES.includes(
           String(
             ride?.status ||
@@ -4749,6 +4808,35 @@ function DriverDashboard({
           ride
         ) === currentUserId
     ) || null;
+
+  /*
+  |------------------------------------------------------------------------
+  | V74 Cross-device Active Ride Focus — ADD-ONLY
+  |------------------------------------------------------------------------
+  | Mobile app / dusre browser par already assigned active ride website par
+  | hydrate hote hi dashboard us ride ko khud open kare. Nayi unassigned ride
+  | requests ka existing manual tap rule bilkul unchanged rahega.
+  |------------------------------------------------------------------------
+  */
+  const blockingCurrentRideId =
+    getId(blockingCurrentRide);
+
+  /* V77_PERSISTENT_ACTIVE_RIDE_PANEL */
+  useEffect(() => {
+    if (!blockingCurrentRideId || blockingCurrentRide?.status==="payment_pending") {
+      return;
+    }
+
+    /*
+    | Assigned active ride dashboard ki primary authority hai. Feed/socket
+    | refresh ke beech selectedRideId blank ya stale ho jaye tab bhi active
+    | ride turant wapas select rahe. New unassigned request manual tap rule
+    | current ride na hone par hi normal tarah se kaam karta rahega.
+    */
+    if (selectedRideId !== blockingCurrentRideId) {
+      setSelectedRideId(blockingCurrentRideId);
+    }
+  }, [blockingCurrentRideId, selectedRideId,blockingCurrentRide?.status]);
 
   /*
   |------------------------------------------------------------------------
@@ -4855,8 +4943,12 @@ function DriverDashboard({
   const selectedAdvancePending =
     isAdvancePaymentPending(selectedRide);
 
-  const selectedRideActionsEnabled =
-    canUseDriverRideActions(selectedRide);
+  const selectedRideActionsEnabled = canUseDriverRideActions(selectedRide) && !isUpcomingScheduled(selectedRide,workflowNow);
+  const mapFirstDriver=Boolean(selectedAssignedToMe&&onRoad(selectedRide)&&!isUpcomingScheduled(selectedRide,workflowNow));
+  const activeDriverTitle=selectedRide?.status==="driver_arriving"?`Going to pick up ${getCustomerName(selectedRide)}`:
+    selectedRide?.status==="driver_arrived"?`Arrived for ${getCustomerName(selectedRide)}`:
+    selectedRide?.status==="started"?`Ride in progress · ${getCustomerName(selectedRide)}`:`Pickup ${getCustomerName(selectedRide)}`;
+  const generatedOtp=Boolean(otpGeneratedRideIds.has(selectedRideIdValue)||selectedRide?.rideStartOtp?.expiresAt||selectedRide?.otpExpiresAt||selectedRide?.rideStartOtpGeneratedAt);
 
   const selectedIsRequest =
     Boolean(
@@ -4895,6 +4987,7 @@ function DriverDashboard({
       approved &&
       selectedIsRequest &&
       !selectedPreviewLocked &&
+      (!reservedScheduled||isUpcomingScheduled(selectedRide,workflowNow)) &&
       (
         !selectedAssignedDriverId ||
         selectedAssignedToMe ||
@@ -5099,6 +5192,7 @@ function DriverDashboard({
 
   return (
     <div className="driverDashboardPage">
+      {!liveAssignedRide && activeTab === "dashboard" && <DriverTermsNotice />}
       {notice.message && (
         <div
           className={`driverNotice ${notice.type}`}
@@ -5175,6 +5269,41 @@ function DriverDashboard({
               Done ✓
             </button>
           </div>
+        </div>
+      )}
+
+      {v75EarningsOpen && (
+        <DriverEarningsPlatformPanel
+          walletData={walletData}
+          loading={walletLoading}
+          onReload={loadWallet}
+          onClose={() => setV75EarningsOpen(false)}
+          onOpenPaymentSettings={() => {
+            setV75EarningsOpen(false);
+            setPayoutSettingsOpen(true);
+          }}
+        />
+      )}
+
+      <DriverPlatformFeePrompt
+        visible={v75FeePromptOpen}
+        status={v75PlatformFee}
+        onClose={() => setV75FeePromptOpen(false)}
+        onPaid={async () => {
+          await v75PlatformFee.refreshPlatformFee();
+          await loadWallet?.();
+          setV75FeePromptOpen(false);
+        }}
+      />
+
+      {payoutSettingsOpen && (
+        <div className="driverPayoutSettingsOverlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setPayoutSettingsOpen(false); }}>
+          <DriverPayoutSettingsPanel
+            walletData={walletData}
+            loading={walletLoading}
+            onReload={loadWallet}
+            onClose={() => setPayoutSettingsOpen(false)}
+          />
         </div>
       )}
 
@@ -5398,7 +5527,7 @@ function DriverDashboard({
                   setOtp("");
                 }}
               >
-                Cancel
+                Close
               </button>
               <button
                 type="button"
@@ -5468,7 +5597,7 @@ function DriverDashboard({
               className="driverSummaryWalletButton"
               onClick={() => {
                 setSummaryOpen(false);
-                setEarningsOpen(true);
+                setV75EarningsOpen(true);
               }}
             >
               <span>💰</span>
@@ -5588,7 +5717,7 @@ function DriverDashboard({
             <header>
               <div>
                 <small>EARNINGS</small>
-                <h2>Income & Commission</h2>
+                <h2>Wallet & Withdraw</h2>
               </div>
               <button
                 type="button"
@@ -5950,6 +6079,22 @@ function DriverDashboard({
                   <div className="hgDriverHubCards">
                     <button
                       type="button"
+                      className="hgDriverHubCard wallet"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        setPayoutSettingsOpen(true);
+                      }}
+                    >
+                      <span className="hgDriverHubIcon">₹</span>
+                      <div>
+                        <strong>UPI & Payment Settings</strong>
+                        <small>Add bank/UPI and choose Primary receiving account</small>
+                      </div>
+                      <b>›</b>
+                    </button>
+
+                    <button
+                      type="button"
                       className="hgDriverHubCard"
                       onClick={() =>
                         setProfileTab(
@@ -5976,9 +6121,9 @@ function DriverDashboard({
                     >
                       <span className="hgDriverHubIcon">💰</span>
                       <div>
-                        <strong>Wallet & Payments</strong>
+                        <strong>Wallet & Withdraw</strong>
                         <small>
-                          ₹{realDriverWalletBalance.toFixed(0)} available · transactions & withdrawal
+                          ₹{realDriverWalletBalance.toFixed(0)} available · add money, withdraw & payout history
                         </small>
                       </div>
                       <b>›</b>
@@ -6024,6 +6169,22 @@ function DriverDashboard({
                     <button
                       type="button"
                       className="hgDriverHubCard"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        setActiveTab("history");
+                      }}
+                    >
+                      <span className="hgDriverHubIcon">↺</span>
+                      <div>
+                        <strong>Ride History</strong>
+                        <small>Completed, cancelled aur expired rides</small>
+                      </div>
+                      <b>›</b>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="hgDriverHubCard"
                       onClick={() =>
                         setProfileTab(
                           "documents"
@@ -6057,7 +6218,62 @@ function DriverDashboard({
                       </div>
                       <b>›</b>
                     </button>
+
+                    <button
+                      type="button"
+                      className="hgDriverHubCard"
+                      onClick={() => setProfileTab("documents")}
+                    >
+                      <span className="hgDriverHubIcon">🛡️</span>
+                      <div>
+                        <strong>Safety & Compliance</strong>
+                        <small>Verification documents, taxi compliance aur account safety</small>
+                      </div>
+                      <b>›</b>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="hgDriverHubCard"
+                      onClick={() => window.alert("Refer and Earn feature public rollout ke saath enable hoga.")}
+                    >
+                      <span className="hgDriverHubIcon">↗</span>
+                      <div>
+                        <strong>Refer and Earn</strong>
+                        <small>Dusre verified taxi drivers ko HimRideG par invite karein</small>
+                      </div>
+                      <b>›</b>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="hgDriverHubCard"
+                      onClick={() => setProfileTab("profile")}
+                    >
+                      <span className="hgDriverHubIcon">⚙</span>
+                      <div>
+                        <strong>Account Settings</strong>
+                        <small>Contact, vehicle aur personal account settings</small>
+                      </div>
+                      <b>›</b>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="hgDriverHubCard"
+                      onClick={() => window.alert("Help: ride, payment ya driver verification issue ke liye HimRideG support se contact karein.")}
+                    >
+                      <span className="hgDriverHubIcon">?</span>
+                      <div>
+                        <strong>Help</strong>
+                        <small>Ride, payment aur verification support</small>
+                      </div>
+                      <b>›</b>
+                    </button>
                   </div>
+
+                  {/* V90_DRIVER_LANGUAGE_CARD — language in the driver Hub (settings) */}
+                  <WebLanguagePicker variant="card" language={v90Language.language} setLanguage={v90Language.setLanguage} />
 
                   <button
                     type="button"
@@ -6243,7 +6459,7 @@ function DriverDashboard({
                       type="button"
                       onClick={() => {
                         setProfileOpen(false);
-                        setEarningsOpen(true);
+                        setV75EarningsOpen(true);
                       }}
                     >
                       💸 Withdraw / Wallet Settings
@@ -6598,9 +6814,9 @@ function DriverDashboard({
 
         <nav className="driverDesktopNav">
           <button className={activeTab === "dashboard" ? "active" : ""} type="button" onClick={() => setActiveTab("dashboard")}>Dashboard</button>
-          <button className={activeTab === "requests" ? "active" : ""} type="button" onClick={() => setActiveTab("requests")}>Requests</button>
-          <button className={["active", "scheduled", "payment", "completed"].includes(activeTab) ? "active" : ""} type="button" onClick={() => setActiveTab("active")}>My Rides</button>
-          <button type="button" onClick={() => setEarningsOpen(true)}>💰 Wallet</button>
+          <button className={activeTab === "requests" ? "active" : ""} type="button" disabled={Boolean(liveAssignedRide)} onClick={() => setActiveTab("requests")}>Requests</button>
+          <button className={["active", "scheduled", "payment", "completed", "history"].includes(activeTab) ? "active" : ""} type="button" onClick={() => setActiveTab("active")}>My Rides</button>
+          <button type="button" onClick={() => setV75EarningsOpen(true)}>💰 Wallet</button>
           <button type="button" onClick={() => setWalletQrOpen(true)}>My QR</button>
           <button
             type="button"
@@ -6614,7 +6830,7 @@ function DriverDashboard({
         </nav>
 
         <div className="driverHeaderProfile">
-          <button type="button" className="driverBellButton" aria-label="Ride notifications" onClick={() => setActiveTab("requests")}>🔔{pendingRides > 0 && <b>{pendingRides}</b>}</button>
+          <button type="button" className="driverBellButton" aria-label="Ride notifications" disabled={Boolean(liveAssignedRide)} onClick={() => setActiveTab("requests")}>🔔{!liveAssignedRide && pendingRides > 0 && <b>{pendingRides}</b>}</button>
           <div className="driverOnlineControl">
             <span>{driverStatus.isOnline ? (driverStatus.isAvailable ? "Online • Available" : "Online • Busy") : "Go Online"}</span>
             <button
@@ -6640,8 +6856,14 @@ function DriverDashboard({
         </div>
       </header>
 
-      <main className="driverDashboardContent driverCustomerStylePage">
-        {activeTab === "dashboard" ? (
+      <main className={`driverDashboardContent driverCustomerStylePage ${mapFirstDriver&&activeTab==="dashboard"?"hrgV117DriverActive":""}`}>
+        {activeTab === "history" ? (
+          <DriverHistoryHub
+            bookings={displayBookings}
+            walletData={walletData}
+            onBack={() => setActiveTab("dashboard")}
+          />
+        ) : activeTab === "dashboard" ? (
           <>
             <section className="driverHeroBanner">
               <div>
@@ -6654,7 +6876,7 @@ function DriverDashboard({
                 <button
                   type="button"
                   className="driverHeroWalletButton"
-                  onClick={() => setEarningsOpen(true)}
+                  onClick={() => setV75EarningsOpen(true)}
                 >
                   💰 Wallet
                 </button>
@@ -6662,10 +6884,11 @@ function DriverDashboard({
               </div>
             </section>
 
+            {reservedScheduled&&!mapFirstDriver&&<p className="hrgV117ScheduleNotice">Scheduled pickup within one hour · {scheduleLabel(reservedScheduled)}. Ride Now requests unavailable.</p>}
             <section className="driverCustomerGrid">
               <aside className="driverCustomerRideCard">
                 <header>
-                  <div><small>NEW RIDE REQUEST</small><h2>{selectedRide ? "Ride Details" : "Ride Requests"}</h2></div>
+                  <div><small>{blockingCurrentRide ? "ACTIVE RIDE" : "NEW RIDE REQUEST"}</small><h2>{blockingCurrentRide ? "Active Ride" : selectedRide ? "Ride Details" : "Ride Requests"}</h2></div>
                   <button type="button" onClick={loadBookings}>↻</button>
                 </header>
 
@@ -6682,7 +6905,7 @@ function DriverDashboard({
                               type="button"
                               className="driverRequestCompactItem"
                               key={rideId}
-                              onClick={() => setSelectedRideId(rideId)}
+                              onClick={() => openV75RideRequest(rideId)}
                             >
                               <span className="driverRequestCompactRoute">
                                 <small>CUSTOMER</small>
@@ -6742,7 +6965,7 @@ function DriverDashboard({
                       <div className="driverCustomerEmpty">
                         <span>🚖</span>
                         <strong>Waiting for New Ride</strong>
-                        <p>Online raho. Nayi customer booking yahin list me dikhai degi.</p>
+                        <p>Online raho. Nayi customer booking aur koi assigned Active Ride isi panel me dikhai degi.</p>
                       </div>
                     )}
                   </div>
@@ -6751,7 +6974,9 @@ function DriverDashboard({
                     <div className="driverCustomerRow">
                       <div className="driverCustomerAvatar">{getCustomerName(selectedRide).charAt(0).toUpperCase()}</div>
                       <div><strong>{getCustomerName(selectedRide)}</strong><small>{getDriverRideStatusLabel(selectedRide)}</small></div>
-                      {getCustomerPhone(selectedRide) !== "Not available" && <a href={`tel:${getCustomerPhone(selectedRide)}`}>☎</a>}
+                      {getCustomerPhone(selectedRide) !== "Not available" && ["driver_arriving","driver_arrived","started","payment_pending"].includes(String(selectedRide.status || "").toLowerCase())
+                        ? <a href={`tel:${getCustomerPhone(selectedRide)}`}>☎</a>
+                        : <span className="v75ContactLocked">🔒 Contact</span>}
                     </div>
 
                     <div className="driverCustomerRoute">
@@ -6802,7 +7027,7 @@ function DriverDashboard({
                             <div className="driverCustomerFareInput" style={{marginTop:"12px"}}>
                               <span>₹</span>
                               <input
-                                type="number"
+                                type="number" inputMode="numeric"
                                 min="50"
                                 max="10000"
                                 placeholder="FINAL fare resend kare"
@@ -6839,7 +7064,7 @@ function DriverDashboard({
                               <div className="driverCustomerFareInput driverFinalFareInputV61">
                                 <span>₹</span>
                                 <input
-                                  type="number"
+                                  type="number" inputMode="numeric"
                                   min="50"
                                   max="10000"
                                   placeholder="Apna FINAL fare"
@@ -6869,7 +7094,7 @@ function DriverDashboard({
                           <div className="driverCustomerFareInput">
                             <span>₹</span>
                             <input
-                              type="number"
+                              type="number" inputMode="numeric"
                               min="50"
                               max="10000"
                               placeholder="Apna initial fare enter kare"
@@ -6928,14 +7153,14 @@ function DriverDashboard({
                 <header>
                   <div>
                     <small>{selectedRide ? "LIVE ROUTE" : latestWaitingPaymentRide ? "PAYMENT STATUS" : "LIVE ROUTE"}</small>
-                    <h2>{selectedRide ? "Pickup to Destination" : latestWaitingPaymentRide ? (isCashSelectedForRide(latestWaitingPaymentRide) ? "Cash Payment Selected" : "Waiting for Payment") : "Route Map"}</h2>
+                    <h2>{mapFirstDriver?activeDriverTitle:selectedRide?"Pickup to Destination":latestWaitingPaymentRide?"Waiting for Payment":"Route Map"}</h2>
                   </div>
-                  {selectedRide && <span>{getDriverRideStatusLabel(selectedRide)}</span>}
+                  {mapFirstDriver&&["driver_arriving","driver_arrived","started"].includes(selectedRide.status)&&getCustomerPhone(selectedRide)!=="Not available"?<a className="hrgV117Call" href={`tel:${getCustomerPhone(selectedRide)}`}>Call Customer</a>:selectedRide&&<span>{getDriverRideStatusLabel(selectedRide)}</span>}
                   {!selectedRide && latestWaitingPaymentRide && <span>{isCashSelectedForRide(latestWaitingPaymentRide) ? "Cash Selected" : "Receive Cash Ready"}</span>}
                 </header>
                 <div className="driverCustomerMapStage">
                   {selectedRide ? (
-                    <DriverRideMap ride={selectedRide}/>
+                    <DriverRideMap ride={selectedRide} assignedToMe={selectedAssignedToMe}/>
                   ) : latestWaitingPaymentRide ? (
                     <div className="driverCustomerEmpty driverWaitingPaymentState">
                       <span>💵</span>
@@ -7031,13 +7256,13 @@ function DriverDashboard({
                       </>
                     )}
 
-                    {selectedFareLocked && selectedAdvancePending && (
+                    {false && selectedFareLocked && selectedAdvancePending && (
                       <button type="button" className="waiting" disabled>
                         🔒 Advance Payment Pending — Customer Pay Now Kare
                       </button>
                     )}
 
-                    {selectedRide.status === "fare_accepted" && !v113StepDone(selectedRide, "arriving") && (
+                    {selectedRide.status === "fare_accepted" && !isUpcomingScheduled(selectedRide,workflowNow) && (
                       <button
                         type="button"
                         disabled={!selectedRideActionsEnabled || Boolean(loadingAction)}
@@ -7047,7 +7272,7 @@ function DriverDashboard({
                       </button>
                     )}
 
-                    {selectedRide.status === "driver_arriving" && !v113StepDone(selectedRide, "arrived") && (
+                    {selectedRide.status === "driver_arriving" && (
                       <button
                         type="button"
                         disabled={!selectedRideActionsEnabled || Boolean(loadingAction)}
@@ -7059,23 +7284,24 @@ function DriverDashboard({
 
                     {selectedRide.status === "driver_arrived" && (
                       <>
-                        <button
+                        {!generatedOtp&&<button
                           type="button"
                           disabled={!selectedRideActionsEnabled || Boolean(loadingAction)}
                           onClick={() => regenerateRideOtp(selectedRide)}
                         >
-                          🔐 Generate OTP (Customer Saamne Ho)
-                        </button>
-                        <button
+                          Generate OTP (customer present)
+                        </button>}
+                        {generatedOtp&&<button
                           type="button"
                           disabled={!selectedRideActionsEnabled || Boolean(loadingAction)}
                           onClick={() => { setOtpRide(selectedRide); setOtp(""); }}
                         >
-                          ✅ Enter Customer OTP
-                        </button>
+                          Enter Customer OTP
+                        </button>}
                       </>
                     )}
 
+                    {selectedFareLocked&&["fare_accepted","driver_arriving","driver_arrived"].includes(selectedRide.status)&&<button type="button" className="danger" disabled={Boolean(loadingAction)} onClick={async()=>{if(!window.confirm("Cancel this ride?"))return;await performRideAction({ride:selectedRide,actionName:"cancel",request:bid=>api.patch(`/rides/${bid}/cancel`,{reason:"Driver cancelled",cancellationCharge:0}),successMessage:"Ride cancelled"});}}>Cancel Ride</button>}
                     {selectedRide.status === "started" && (
                       <button
                         type="button"
@@ -7088,7 +7314,7 @@ function DriverDashboard({
                     )}
 
                     {/* V113 ADD-ONLY: Confirm Payment anytime during the ride */}
-                    {["fare_accepted", "driver_arriving", "driver_arrived", "arrived", "started"].includes(
+                    {false && ["fare_accepted", "driver_arriving", "driver_arrived", "arrived", "started"].includes(
                       String(selectedRide.status || "")
                     ) && (
                       <V113DriverPaymentConfirm
@@ -7112,7 +7338,7 @@ function DriverDashboard({
                 <button
                   type="button"
                   className="driverCustomerSummaryBtn driverCustomerWalletBtn"
-                  onClick={() => setEarningsOpen(true)}
+                  onClick={() => setV75EarningsOpen(true)}
                 >
                   💰 Open Driver Wallet · ₹{realDriverWalletBalance.toFixed(0)}
                 </button>
@@ -7121,16 +7347,22 @@ function DriverDashboard({
           </>
         ) : (
           <section className="driverRidesPage">
-            <header><div><small>DRIVER RIDES</small><h2>{activeTab === "requests" ? "New Requests" : "My Rides"}</h2></div><button type="button" onClick={() => setActiveTab("dashboard")}>← Dashboard</button></header>
-            <div className="driverRideTabs">
-              {[["requests","New Requests"],["scheduled","Scheduled"],["active","Active"],["payment","Waiting Payment"],["completed","Completed"]].map(([value,label]) => <button type="button" key={value} className={activeTab === value ? "active" : ""} onClick={() => setActiveTab(value)}>{label}</button>)}
-            </div>
+            <header><div><small>{activeTab === "history" ? "RIDE HISTORY" : "DRIVER RIDES"}</small><h2>{activeTab === "requests" ? "New Requests" : activeTab === "history" ? "Ride History" : "My Rides"}</h2></div><button type="button" onClick={() => setActiveTab("dashboard")}>← Dashboard</button></header>
+            {activeTab === "history" ? (
+              <div className="driverRideTabs driverHistoryTabs">
+                {[["all","All"],["completed","Completed"],["cancelled","Cancelled"]].map(([value,label]) => <button type="button" key={value} className={historyFilter === value ? "active" : ""} onClick={() => setHistoryFilter(value)}>{label}</button>)}
+              </div>
+            ) : (
+              <div className="driverRideTabs">
+                {[["requests","New Requests"],["scheduled","Upcoming Scheduled"],["active","Active"],["payment","Waiting Payment"],["completed","Completed"]].map(([value,label]) => <button type="button" key={value} className={activeTab === value ? "active" : ""} disabled={value === "requests" && Boolean(liveAssignedRide)} onClick={() => setActiveTab(value)}>{label}</button>)}
+              </div>
+            )}
             <div className="driverRidesList">
               {tabRides.length ? tabRides.map((ride) => {
                 const rideId = getId(ride);
 
                 const completedDetailsOpen =
-                  ["completed", "payment"].includes(activeTab) &&
+                  ["completed", "payment", "history"].includes(activeTab) &&
                   completedRideOpenId === rideId;
 
                 return (
@@ -7138,7 +7370,7 @@ function DriverDashboard({
                     key={rideId}
                     onClick={() => {
                       if (
-                        ["completed", "payment"].includes(activeTab)
+                        ["completed", "payment","history"].includes(activeTab)
                       ) {
                         setCompletedRideOpenId(
                           completedDetailsOpen
@@ -7149,9 +7381,11 @@ function DriverDashboard({
                         return;
                       }
 
-                      setSelectedRideId(
-                        rideId
-                      );
+                      openV75RideRequest(rideId);
+
+                      if (v75PlatformFee.blocked) {
+                        return;
+                      }
 
                       setActiveTab(
                         "dashboard"
@@ -7192,6 +7426,8 @@ function DriverDashboard({
                       }
                     </b>
 
+                    {isUpcomingScheduled(ride,workflowNow)&&<div className="hrgV117ScheduleNotice"><strong>{scheduleLabel(ride)}</strong><small>{scheduleReminderLabel(ride,workflowNow)}</small></div>}
+                    {cashReported(ride)&&<small>Cash reported · Receipt pending</small>}
                     <button
                       type="button"
                     >
@@ -7357,7 +7593,8 @@ function DriverDashboard({
           </section>
         )}
 
-        {driverPaymentModalRide && (
+        <DriverDirectPaymentQueue rides={displayBookings} driverId={currentUserId} activeRideId={getId(liveAssignedRide)} onReceipt={loadBookings}/>
+        {driverPaymentModalRide && !directPending(driverPaymentModalRide) && !driverReleased(driverPaymentModalRide) && (
           <DriverPaymentModal
             ride={driverPaymentModalRide}
             onClose={() => {
@@ -7391,8 +7628,24 @@ function DriverDashboard({
           <DriverLocationTracker
             bookingId={locationTrackingRideId}
             rideStatus={locationTrackingRide.status}
+            reportedLocation={locationTrackingRide.driverLocation}
           />
         )}
+
+        <nav className="driverAppBottomNav" aria-label="Driver mobile navigation">
+          <button type="button" className={activeTab === "dashboard" && !profileOpen ? "active" : ""} onClick={() => { setProfileOpen(false); setActiveTab("dashboard"); }}>
+            <span>🏠</span><small>Dashboard</small>
+          </button>
+          <button type="button" className={activeTab === "requests" && !profileOpen ? "active" : ""} disabled={Boolean(liveAssignedRide)} onClick={() => { setProfileOpen(false); setActiveTab("requests"); }}>
+            <span>📡</span><small>Requests</small>{!liveAssignedRide && pendingRides > 0 ? <b>{pendingRides > 9 ? "9+" : pendingRides}</b> : null}
+          </button>
+          <button type="button" className={activeTab === "history" && !profileOpen ? "active" : ""} onClick={() => { setProfileOpen(false); setActiveTab("history"); }}>
+            <span>↺</span><small>History</small>
+          </button>
+          <button type="button" className={profileOpen ? "active" : ""} onClick={() => { setProfileTab("hub"); setProfileOpen(true); }}>
+            <span>👤</span><small>Account</small>
+          </button>
+        </nav>
       </main>
     </div>)}
     </div>

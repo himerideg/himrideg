@@ -1,3 +1,4 @@
+import {adminFareLabel,adminReceiptLabel,explicitTestRide} from "../rideWorkflow";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import api from "../api";
 import "./admin-control-center.css";
@@ -740,8 +741,8 @@ function UserDrawer({ userId, onClose, onChanged }) {
                       return (
                         <tr key={ride._id}>
                           <td>{ride.bookingNumber || String(ride._id).slice(-6)}</td>
-                          <td>{ride.status}{ride.status === "completed" ? ` • ${ride.paymentStatus}` : ""}</td>
-                          <td>{ride.finalFare ? money(ride.finalFare) : "—"}</td>
+                          <td>{ride.status}{ride.status==="completed"?` · ${adminReceiptLabel(ride)}`:""}{explicitTestRide(ride)?" · TEST":""}</td>
+                          <td>{adminFareLabel(ride)}</td>
                           <td>{other?.name || "—"}</td>
                           <td>{when(ride.createdAt)}</td>
                         </tr>

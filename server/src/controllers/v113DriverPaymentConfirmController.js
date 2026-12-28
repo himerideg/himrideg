@@ -215,11 +215,17 @@ exports.driverConfirmPayment = async (req, res) => {
     const status = String(booking.status || "").toLowerCase();
 
     if (status === "completed") {
+      if(mode==="online" || booking.payment?.gateway==="driver_upi") {
+        if(mode!=="online") return res.status(409).json({success:false,code:"ONLINE_PAYMENT_PENDING",message:"Use the online receipt confirmation."});
+        return require("./directDriverPaymentController").confirmDirectDriverPayment({...req,params:{...req.params,bookingId:String(booking._id)}},res);
+      }
       const result = await finalizeDriverConfirmation(req, booking, mode);
       return res.status(result.statusCode).json(result.body);
     }
 
     if (PRE_CONFIRM_STATUSES.includes(status)) {
+      return res.status(409).json({success:false,code:"RIDE_NOT_COMPLETED",message:"Payment is confirmed only after completing the ride."});
+      /* legacy pre-confirm flow retained for audit only */
       booking.driverPaymentPreConfirmMode = mode;
       booking.driverPaymentPreConfirmedAt = new Date();
       await booking.save();

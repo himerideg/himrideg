@@ -1,4 +1,7 @@
+/* V117_RIDE_WORKFLOW */
 import { locationSuggestionAddress } from "../locationService";
+import SchedulePicker from "./SchedulePicker";
+import {isFutureSchedule} from "../rideWorkflow";
 import React, {
   useEffect,
   useMemo,
@@ -113,7 +116,10 @@ function getMinimumScheduleTime() {
 function HomeBookRide({
   onBack,
   onContinue,
+  language = "en",
 }) {
+  /* V80_FULL_BILINGUAL_HOME_BOOKING */
+  const hi = language === "hi";
   const savedBooking =
     useMemo(
       getSavedBooking,
@@ -247,7 +253,7 @@ function HomeBookRide({
 
   /*
   |--------------------------------------------------------------------------
-  | Rider Modal
+  | {hi ? "यात्री" : "Rider"} Modal
   |--------------------------------------------------------------------------
   */
 
@@ -431,7 +437,7 @@ function HomeBookRide({
 
   /*
   |--------------------------------------------------------------------------
-  | Route, Distance And Fare
+  | Route, Distance And {hi ? "किराया" : "Fare"}
   |--------------------------------------------------------------------------
   */
 
@@ -553,7 +559,7 @@ function HomeBookRide({
       );
 
       setLocationMessage(
-        "High-accuracy GPS location li ja rahi hai…"
+        hi ? "उच्च सटीकता वाली GPS जगह ली जा रही है…" : "Getting high-accuracy GPS location…"
       );
       /* V110: professional status text */
       setLocationMessage(
@@ -583,7 +589,7 @@ function HomeBookRide({
               `${point.latitude.toFixed(6)}, ${point.longitude.toFixed(6)}`,
             shortName:
               location?.shortName ||
-              "My Location",
+              (hi ? "मेरी वर्तमान जगह" : "My Location"),
           });
 
         setForm((current) => ({
@@ -612,13 +618,13 @@ function HomeBookRide({
 
         setLocationMessage(
           point.accuracy <= 30
-            ? `My Location set • GPS ±${Math.round(point.accuracy)}m`
-            : `My Location set • GPS accuracy ±${Math.round(point.accuracy)}m`
+            ? (hi ? `मेरी वर्तमान जगह तय • GPS ±${Math.round(point.accuracy)}m` : `My Location set • GPS ±${Math.round(point.accuracy)}m`)
+            : (hi ? `मेरी वर्तमान जगह तय • GPS सटीकता ±${Math.round(point.accuracy)}m` : `My Location set • GPS accuracy ±${Math.round(point.accuracy)}m`)
         );
       } catch (error) {
         setLocationMessage(
           error.message ||
-            "My Location nahi mil saki"
+            (hi ? "मेरी वर्तमान जगह नहीं मिल सकी" : "My Location could not be detected")
         );
       } finally {
         setMyLocationBusy(
@@ -795,12 +801,12 @@ function HomeBookRide({
 
       if (!form.pickup) {
         validationErrors.pickup =
-          "Suggestion list se pickup select karo";
+          hi ? "सुझावों में से यात्रा शुरू करने की जगह चुनें" : "Select a pickup from the suggestion list";
       }
 
       if (!form.dropoff) {
         validationErrors.dropoff =
-          "Suggestion list se destination select karo";
+          hi ? "सुझावों में से गंतव्य चुनें" : "Select a destination from the suggestion list";
       }
 
       /*
@@ -812,10 +818,10 @@ function HomeBookRide({
       if (
         form.bookingMode ===
           "schedule" &&
-        !form.scheduledAt
+        !isFutureSchedule(form.scheduledAt)
       ) {
         validationErrors.scheduledAt =
-          "Schedule booking ke liye date aur time select karo";
+          hi ? "निर्धारित यात्रा के लिए तारीख और समय चुनें" : "Select a date and time for the scheduled booking";
       }
 
       if (
@@ -823,7 +829,7 @@ function HomeBookRide({
         form.passengers < 1
       ) {
         validationErrors.passengers =
-          "Passengers required hain";
+          hi ? "यात्रियों की संख्या जरूरी है" : "Number of passengers is required";
       }
 
       setErrors(
@@ -850,7 +856,7 @@ function HomeBookRide({
 
         /*
         |--------------------------------------------------------------------------
-        | Pickup Now Uses Current Time
+        | {hi ? "अभी यात्रा" : "Pickup Now"} Uses Current Time
         |--------------------------------------------------------------------------
         */
 
@@ -914,7 +920,7 @@ function HomeBookRide({
           type="button"
           onClick={onBack}
         >
-          ← Back to Home
+          {hi ? "← मुखपृष्ठ पर वापस" : "← Back to Home"}
         </button>
 
         <strong>
@@ -922,7 +928,7 @@ function HomeBookRide({
         </strong>
 
         <small>
-          Secure local taxi booking
+          {hi ? "सुरक्षित स्थानीय टैक्सी बुकिंग" : "Secure local taxi booking"}
         </small>
       </header>
 
@@ -934,27 +940,28 @@ function HomeBookRide({
           }
         >
           <p className="hbrEyebrow">
-            BOOK YOUR RIDE
+            {hi ? "अपनी यात्रा बुक करें" : "BOOK YOUR RIDE"}
           </p>
 
           <h1>
-            Where are you going?
+            {hi ? "आप कहाँ जा रहे हैं?" : "Where are you going?"}
           </h1>
 
           <p className="hbrIntro">
-            2 letters type karo aur
-            sahi location select karo.
+            {hi
+              ? "कम से कम 2 अक्षर लिखें और सही स्थान चुनें।"
+              : "Type at least 2 letters and select the correct location."}
           </p>
 
           {[
             [
               "pickup",
-              "Pickup location",
+              hi ? "यात्रा शुरू करने की जगह" : "Pickup location",
             ],
 
             [
               "dropoff",
-              "Drop location",
+              hi ? "गंतव्य" : "Drop location",
             ],
           ].map(
             ([
@@ -993,8 +1000,8 @@ function HomeBookRide({
                     placeholder={
                       field ===
                       "pickup"
-                        ? "Enter pickup location"
-                        : "Enter destination"
+                        ? (hi ? "यात्रा शुरू करने की जगह लिखें" : "Enter pickup location")
+                        : (hi ? "गंतव्य लिखें" : "Enter destination")
                     }
                     autoComplete="off"
                     onFocus={() =>
@@ -1027,8 +1034,8 @@ function HomeBookRide({
                       }
                     >
                       {myLocationBusy
-                        ? "◎ Getting My Location…"
-                        : "◎ My Location"}
+                        ? (hi ? "◎ मेरी जगह ली जा रही है…" : "◎ Getting My Location…")
+                        : (hi ? "◎ मेरी वर्तमान जगह" : "◎ My Location")}
                     </button>
 
                     {locationMessage && (
@@ -1073,8 +1080,7 @@ function HomeBookRide({
                     <div className="hbrSuggestions">
                       {searching && (
                         <p>
-                          Locations search
-                          ho rahi hain…
+                          {hi ? "स्थान खोजे जा रहे हैं…" : "Searching locations…"}
                         </p>
                       )}
 
@@ -1134,8 +1140,7 @@ function HomeBookRide({
                         suggestions.length ===
                           0 && (
                           <p>
-                            No matching
-                            location
+                            {hi ? "कोई मिलता-जुलता स्थान नहीं मिला" : "No matching location"}
                           </p>
                         )}
                     </div>
@@ -1153,7 +1158,7 @@ function HomeBookRide({
           <div className="hbrOptionGrid">
             <label className="hbrField">
               <span>
-                Pickup time
+                {hi ? "यात्रा का समय" : "Pickup time"}
               </span>
 
               <select
@@ -1169,14 +1174,14 @@ function HomeBookRide({
                 </option>
 
                 <option value="schedule">
-                  Schedule Booking
+                  {hi ? "यात्रा निर्धारित करें" : "Schedule Booking"}
                 </option>
               </select>
             </label>
 
             <div className="hbrField">
               <span>
-                Ride for
+                {hi ? "यात्रा किसके लिए" : "Ride for"}
               </span>
 
               <button
@@ -1189,8 +1194,8 @@ function HomeBookRide({
                 <span>
                   {form.riderFor ===
                   "self"
-                    ? "For me"
-                    : "Someone else"}
+                    ? (hi ? "मेरे लिए" : "For me")
+                    : (hi ? "किसी और के लिए" : "Someone else")}
                 </span>
 
                 <strong>⌄</strong>
@@ -1208,32 +1213,11 @@ function HomeBookRide({
             "schedule" && (
             <label className="hbrField hbrScheduleField">
               <span>
-                Schedule date and time{" "}
+                {hi ? "निर्धारित तारीख और समय" : "Schedule date and time"}{" "}
                 <b>*</b>
               </span>
 
-              <input
-                type="datetime-local"
-                min={
-                  getMinimumScheduleTime()
-                }
-                value={
-                  form.scheduledAt
-                }
-                onChange={(
-                  event
-                ) =>
-                  setForm(
-                    (current) => ({
-                      ...current,
-
-                      scheduledAt:
-                        event.target
-                          .value,
-                    })
-                  )
-                }
-              />
+              <SchedulePicker value={form.scheduledAt} onChange={scheduledAt=>setForm(current=>({...current,scheduledAt}))}/>
 
               {errors.scheduledAt && (
                 <em>
@@ -1247,7 +1231,7 @@ function HomeBookRide({
 
           <label className="hbrField">
             <span>
-              Passengers{" "}
+              {hi ? "यात्रियों की संख्या" : "Passengers"}{" "}
               <b>*</b>
             </span>
 
@@ -1286,7 +1270,7 @@ function HomeBookRide({
 
           <label className="hbrField">
             <span>
-              Vehicle type{" "}
+              {hi ? "वाहन का प्रकार" : "Vehicle type"}{" "}
               <b>*</b>
             </span>
 
@@ -1330,14 +1314,14 @@ function HomeBookRide({
             type="submit"
             className="hbrSubmit"
           >
-            Search Ride
+            {hi ? "यात्रा खोजें" : "Search Ride"}
             <span>→</span>
           </button>
 
           <p className="hbrLoginNote">
-            🔒 Login or sign up ke
-            baad yahi booking continue
-            hogi.
+            {hi
+              ? "🔒 लॉगिन या खाता बनाने के बाद यही बुकिंग आगे जारी रहेगी।"
+              : "🔒 This booking will continue after you log in or sign up."}
           </p>
         </form>
 
@@ -1368,13 +1352,13 @@ function HomeBookRide({
               <b className="green" />
 
               <span>
-                Pickup
+                {hi ? "यात्रा शुरू" : "Pickup"}
               </span>
 
               <strong>
                 {form.pickup
                   ?.address ||
-                  "Select pickup"}
+                  hi ? "शुरुआती स्थान चुनें" : "Select pickup"}
               </strong>
             </div>
 
@@ -1382,13 +1366,13 @@ function HomeBookRide({
               <b className="red" />
 
               <span>
-                Drop
+                {hi ? "गंतव्य" : "Drop"}
               </span>
 
               <strong>
                 {form.dropoff
                   ?.address ||
-                  "Select destination"}
+                  hi ? "गंतव्य चुनें" : "Select destination"}
               </strong>
             </div>
 
@@ -1396,15 +1380,15 @@ function HomeBookRide({
 
             <p>
               <span>
-                Booking time
+                {hi ? "बुकिंग का समय" : "Booking time"}
               </span>
 
               <strong>
                 {form.bookingMode ===
                 "now"
-                  ? "Pickup Now"
+                  ? (hi ? "अभी यात्रा" : "Pickup Now")
                   : form.scheduledAt ||
-                    "Select time"}
+                    (hi ? "समय चुनें" : "Select time")}
               </strong>
             </p>
 
@@ -1423,7 +1407,7 @@ function HomeBookRide({
 
             <p>
               <span>
-                Estimated distance
+                {hi ? "अनुमानित दूरी" : "Estimated distance"}
               </span>
 
               <strong>
@@ -1437,7 +1421,7 @@ function HomeBookRide({
 
             <p>
               <span>
-                Estimated time
+                {hi ? "अनुमानित समय" : "Estimated time"}
               </span>
 
               <strong>
@@ -1458,7 +1442,7 @@ function HomeBookRide({
               </span>
 
               <strong>
-                Driver offer karega
+                {hi ? "चालक किराया बताएगा" : "Driver will offer the fare"}
               </strong>
             </p>
           </div>
@@ -1494,12 +1478,12 @@ function HomeBookRide({
           >
             <header>
               <h2>
-                Choose a rider
+                {hi ? "यात्री चुनें" : "Choose a rider"}
               </h2>
 
               <button
                 type="button"
-                aria-label="Close"
+                aria-label={hi ? "बंद करें" : "Close"}
                 onClick={() =>
                   setRiderModalOpen(
                     false
@@ -1524,10 +1508,10 @@ function HomeBookRide({
                 )
               }
             >
-              <i>ME</i>
+              <i>{hi ? "मैं" : "ME"}</i>
 
               <span>
-                Me
+                {hi ? "मैं" : "Me"}
               </span>
 
               <b>
@@ -1555,8 +1539,7 @@ function HomeBookRide({
               <i>＋</i>
 
               <span>
-                Order ride for
-                someone else
+                {hi ? "किसी और के लिए यात्रा बुक करें" : "Order ride for someone else"}
               </span>
 
               <b>
@@ -1574,7 +1557,7 @@ function HomeBookRide({
                 confirmRider
               }
             >
-              Done
+              {hi ? "पूरा करें" : "Done"}
             </button>
           </section>
         </div>

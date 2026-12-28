@@ -54,6 +54,11 @@ export default function DriverPaymentModal({ ride, onClose, onUpdate }) {
   const paymentStatus = paymentStatusOf(ride);
   const paymentMethod = paymentMethodOf(ride);
   const cashSelected = cashSelectedOf(ride);
+  /* V75_DRIVER_DIRECT_UPI_CONFIRM */
+  const directDriverUpi = Boolean(
+    String(ride?.payment?.gateway || "").toLowerCase() === "driver_upi" ||
+    String(ride?.payment?.transactionId || "").startsWith("DIRECT_UPI")
+  );
   const advanceStatus = String(ride?.advanceStatus || "none").toLowerCase();
 
   // FULL CODE RULE: keep the previous decision logic available for rollback/audit.
@@ -135,7 +140,9 @@ export default function DriverPaymentModal({ ride, onClose, onUpdate }) {
     setError("");
     try {
       if (kind !== "cash") return;
-      const { data } = await api.post("/payments/cash-confirm", { bookingId });
+      const { data } = directDriverUpi
+        ? await api.post(`/payments/${bookingId}/direct-driver/confirm`, {})
+        : await api.post("/payments/cash-confirm", { bookingId });
       if (!data?.success) throw new Error(data?.message || "Payment confirm nahi hui");
       playHimRideGEventSound(
         kind === "cash" ? "cash_payment_success" : "online_payment_success"
@@ -222,11 +229,13 @@ export default function DriverPaymentModal({ ride, onClose, onUpdate }) {
             disabled={Boolean(busy)}
             onClick={() => runConfirm("cash")}
           >
-            {busy === "cash" ? "Confirming…" : `Cash Received ${money(due)}`}
+            {busy === "cash" ? "Confirming…" : directDriverUpi ? `UPI Payment Received ${money(due)}` : `Cash Received ${money(due)}`}
           </button>
 
           <small style={{ display: "block", marginTop: 10, textAlign: "center", opacity: 0.78 }}>
-            Cash physically milne ke baad hi confirm karein. Customer response required nahi hai.
+            {directDriverUpi
+              ? "Apne UPI/bank account me amount aane ke baad hi confirm karein. Customer ka I Paid tap akela payment final nahi karta."
+              : "Cash physically milne ke baad hi confirm karein. Customer response required nahi hai."}
           </small>
 
           {/* ADD-ONLY V91 */}
@@ -287,7 +296,7 @@ export default function DriverPaymentModal({ ride, onClose, onUpdate }) {
             disabled={Boolean(busy)}
             onClick={() => runConfirm("cash")}
           >
-            {busy === "cash" ? "Confirming…" : `Cash Received ${money(due)}`}
+            {busy === "cash" ? "Confirming…" : directDriverUpi ? `UPI Payment Received ${money(due)}` : `Cash Received ${money(due)}`}
           </button>
 
           {error && <div className="paymentErrorBox v60PaymentError">{error}</div>}
@@ -465,7 +474,7 @@ export default function DriverPaymentModal({ ride, onClose, onUpdate }) {
                 disabled={Boolean(busy)}
                 onClick={() => runConfirm("cash")}
               >
-                {busy === "cash" ? "Confirming…" : `Cash Received ${money(due)}`}
+                {busy === "cash" ? "Confirming…" : directDriverUpi ? `UPI Payment Received ${money(due)}` : `Cash Received ${money(due)}`}
               </button>
             </div>
           </div>

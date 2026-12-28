@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const lifecycle=require("../utils/rideLifecyclePolicy");
 
 const Booking = require(
   "../models/Booking"
@@ -148,12 +149,12 @@ async function repairDriverRideState(
     await Booking.findOne({
       _id: driver.currentRide,
       driver: driver._id
-    }).select("_id status paymentStatus driverReleasedUnpaidAt rideReleased");
+    }).select("_id status paymentStatus driverReleasedUnpaidAt rideReleased bookingMode travelDate scheduleActivatedAt");
 
   if (
     activeRide &&
     (
-      ACTIVE_DRIVER_RIDE_STATUSES.includes(activeRide.status) ||
+      (ACTIVE_DRIVER_RIDE_STATUSES.includes(activeRide.status) && !lifecycle.isUpcoming(activeRide)) ||
       (activeRide.status === "completed" && activeRide.paymentStatus !== "paid"
         // ADD-ONLY V91: independently released unpaid ride does not block.
         && !activeRide.driverReleasedUnpaidAt && !activeRide.rideReleased)
@@ -336,6 +337,7 @@ async function prepareDriverRequest({
   const booking =
     await Booking.findOne({
       _id: bookingId,
+      ...lifecycle.notExpired(),
 
       driver: null,
 
@@ -487,9 +489,10 @@ async function getDriverRideFeed(
         )
       );
 
+    const scheduledReservation=await Booking.findOne(lifecycle.reserveFilter(driver._id)).select("_id travelDate").sort({travelDate:1});
     const driverCanReceiveRequests =
       Boolean(
-        driver.isOnline &&
+        !scheduledReservation && driver.isOnline &&
           driver.isAvailable &&
           !driver.currentRide &&
           (
@@ -537,6 +540,7 @@ async function getDriverRideFeed(
       driverCanReceiveRequests
         ? {
             driver: null,
+            $and:[lifecycle.notExpired()],
 
             status: {
               $in:
@@ -672,6 +676,7 @@ async function getDriverRideFeed(
       const previewDocs =
         await Booking.find({
           driver: null,
+          $and:[lifecycle.notExpired()],
           status: {
             $in:
               AVAILABLE_RIDE_STATUSES
@@ -867,6 +872,7 @@ async function getDriverRideFeed(
 
             canReceiveRequests:
               driverCanReceiveRequests,
+            scheduledReservation: scheduledReservation ? {bookingId:String(scheduledReservation._id),travelDate:scheduledReservation.travelDate}:null,
 
             canPreviewRequests:
               driverHasActiveRide,

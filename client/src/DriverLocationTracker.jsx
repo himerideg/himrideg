@@ -6,6 +6,8 @@ import React, {
 
 import api from "./api";
 import socket from "./socket";
+import { chooseRideFix, keepTrustedRideFix, normalizeRideFix } from "./rideLiveLocation";
+import { useAssignedRideFix } from "./hooks/useRideGps";
 
 const TRACKABLE_STATUSES = [
   "driver_assigned",
@@ -21,7 +23,8 @@ const TRACKABLE_STATUSES = [
 
 function DriverLocationTracker({
   bookingId,
-  rideStatus
+  rideStatus,
+  reportedLocation = null
 }) {
   const [message, setMessage] =
     useState("");
@@ -29,6 +32,10 @@ function DriverLocationTracker({
   const lastSentAtRef = useRef(0);
   const lastRestFallbackAtRef = useRef(0);
   const rideRoomReadyRef = useRef(false);
+  const acceptedFixRef = useRef(null);
+  const assignedFix = useAssignedRideFix(bookingId, reportedLocation);
+  const assignedRef = useRef(assignedFix);
+  assignedRef.current = assignedFix;
 
   /*
   |------------------------------------------------------------------------
@@ -71,6 +78,7 @@ function DriverLocationTracker({
   useEffect(() => {
     /* V63: new/rehydrated ride ko first GPS point immediately bhejna. */
     lastSentAtRef.current = 0;
+    acceptedFixRef.current = null;
 
     if (!bookingId) {
       setMessage("");
@@ -103,7 +111,21 @@ function DriverLocationTracker({
     const sendLocation = async (
       position
     ) => {
+      if (!componentActive) return;
       const now = Date.now();
+      const fix = normalizeRideFix(position, now);
+      // A weak browser GPS result is never sent over the driver's phone fix.
+      if (!fix) {
+        setMessage("Waiting for an accurate GPS signal…");
+        return;
+      }
+      const trusted = keepTrustedRideFix(acceptedFixRef.current, fix, now);
+      const selected = chooseRideFix(fix, assignedRef.current, now);
+      if (trusted?.timestamp !== fix.timestamp ||
+        selected?.latitude !== fix.latitude || selected?.longitude !== fix.longitude) {
+        setMessage("Using assigned driver's live location; browser GPS differs.");
+        return;
+      }
 
       /*
       |--------------------------------------------------------------------------
@@ -121,6 +143,7 @@ function DriverLocationTracker({
       }
 
       lastSentAtRef.current = now;
+      acceptedFixRef.current = fix;
 
       const {
         latitude,
@@ -128,7 +151,7 @@ function DriverLocationTracker({
         heading,
         speed,
         accuracy
-      } = position.coords;
+      } = fix;
 
       const livePayload = {
         bookingId,
@@ -222,15 +245,14 @@ function DriverLocationTracker({
       }
     };
 
-    // Fast first fix: cached/normal-accuracy point makes the live marker
-    // available quickly while the high-accuracy watcher warms up.
+    // Initial and watch samples use the same precision/freshness checks.
     navigator.geolocation.getCurrentPosition(
       sendLocation,
       () => {},
       {
-        enableHighAccuracy: false,
-        timeout: 8000,
-        maximumAge: 15000
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0
       }
     );
 

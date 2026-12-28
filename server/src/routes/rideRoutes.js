@@ -664,6 +664,8 @@ router.post(
 |--------------------------------------------------------------------------
 */
 
+router.get("/:bookingId/vehicle-photo",require("../controllers/verifiedRideMediaController").vehiclePhoto);
+
 router.get(
   "/:bookingId",
   rideController.getRideById

@@ -524,11 +524,13 @@ async function getAdminDashboard(
     ] =
       await Promise.all([
         User.countDocuments({
-          role: "customer"
+          role: "customer",
+          accountStatus: { $ne: "deleted" }
         }),
 
         User.countDocuments({
-          role: "driver"
+          role: "driver",
+          accountStatus: { $ne: "deleted" }
         }),
 
         User.countDocuments({
@@ -538,12 +540,13 @@ async function getAdminDashboard(
           "driverProfile.approvalStatus":
             "approved",
           accountStatus: {
-            $ne: "blocked"
+            $nin: ["blocked", "deleted", "suspended"]
           }
         }),
 
         User.countDocuments({
           role: "driver",
+          accountStatus: { $ne: "deleted" },
           "driverProfile.approvalStatus":
             {
               $in: [
@@ -706,7 +709,8 @@ async function getDrivers(
       ).trim();
 
     const filter = {
-      role: "driver"
+      role: "driver",
+      accountStatus: { $ne: "deleted" }
     };
 
     if (

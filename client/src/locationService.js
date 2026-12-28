@@ -128,7 +128,8 @@ export async function getRoadRoute(start, end, options = {}) {
       fromLat: from.latitude,
       fromLon: from.longitude,
       toLat: to.latitude,
-      toLon: to.longitude
+      toLon: to.longitude,
+      ...(options.alternatives ? { alternatives: 1 } : {})
     },
     signal: options.signal
   });
@@ -141,7 +142,8 @@ export async function getRoadRoute(start, end, options = {}) {
       : [],
     distanceKm: Number(data.distanceKm || 0),
     durationMinutes: Number(data.durationMinutes || 0),
-    provider: data.provider || "geoapify"
+    provider: data.provider || "geoapify",
+    alternatives: Array.isArray(data.alternatives) ? data.alternatives : []
   };
 }
 

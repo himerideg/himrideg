@@ -689,6 +689,14 @@ const bookingSchema = new mongoose.Schema(
       index: true
     },
 
+    tripType: { type: String, enum: ["one_way", "round_trip"], default: "one_way" },
+    scheduleActivatedAt: { type: Date, default: null, index: true },
+    scheduleCustomer5hAt: { type: Date, default: null },
+    scheduleCustomer1hAt: { type: Date, default: null },
+    scheduleDriver5hFor: { type: mongoose.Schema.Types.ObjectId, default: null },
+    scheduleDriver1hFor: { type: mongoose.Schema.Types.ObjectId, default: null },
+    onlinePaymentRequestedAt: { type: Date, default: null },
+    customerReleasedAt: { type: Date, default: null },
     riderFor: {
       type: String,
       enum: ["self", "other"],
@@ -1022,6 +1030,9 @@ const bookingSchema = new mongoose.Schema(
     cashReminderLastAt: { type: Date, default: null },
     rideReleased: { type: Boolean, default: false },
 
+    settlementReviewRequired: {type:Boolean,default:false},
+    vehiclePhotoDocumentId:{type:mongoose.Schema.Types.ObjectId,default:null,select:false},
+    verifiedVehiclePhotoAvailable:{type:Boolean,default:false},
     walletSettlementStatus: {
       type: String,
       enum: ["not_settled", "settling", "settled"],

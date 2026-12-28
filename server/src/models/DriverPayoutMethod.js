@@ -84,6 +84,13 @@ const driverPayoutMethodSchema = new mongoose.Schema(
       default: false,
       index: true
     },
+    qrImage:{type:Buffer,select:false},
+    qrMime:{type:String,select:false},
+    qrReviewStatus:{type:String,enum:["pending"],default:null},
+    qrUploadedAt:{type:Date,default:null},
+    verifiedAt:{type:Date,default:null},
+    verifiedBy:{type:mongoose.Schema.Types.ObjectId,ref:"Admin",default:null},
+    verificationReference:{type:String,maxlength:200,default:"",select:false},
     verified: {
       type: Boolean,
       default: false

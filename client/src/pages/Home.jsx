@@ -34,6 +34,8 @@ function Home({
 
   useEffect(() => {
     document.documentElement.lang = language === "hi" ? "hi" : "en";
+    // V90_HOME_KEEP_HINGLISH — Home renders English for Hinglish; keep the saved choice
+    if (!(language === "en" && localStorage.getItem("himrideg_home_language") === "hinglish"))
     localStorage.setItem("himrideg_home_language", language);
   }, [language]);
 
@@ -125,7 +127,16 @@ function Home({
   | control; this function remains intentionally layout-neutral.
   */
   const toggleLanguage = () => {
-    setLanguage((current) => current === "en" ? "hi" : "en");
+    setLanguage((current) => {
+      const next = current === "en" ? "hi" : "en";
+      localStorage.setItem("himrideg_home_language", next);
+      window.dispatchEvent(
+        new CustomEvent("himrideg:language-change", {
+          detail: { language: next }
+        })
+      );
+      return next;
+    });
   };
 
   void toggleLanguage;

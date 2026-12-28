@@ -101,7 +101,7 @@ function bearingDeg(a, b) {
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
 }
 
-export default function V104LiveCar({ position, heading = null, label = "HimRideG Car", follow = false }) {
+export default function V104LiveCar({ position, heading = null, speed = null, accuracy = null, label = "HimRideG Car", follow = false }) {
   const map = useMap();
   const ref = useRef({
     marker: null,
@@ -201,6 +201,10 @@ export default function V104LiveCar({ position, heading = null, label = "HimRide
       state.marker = null;
       state.shown = null;
       state.target = null;
+      state.lastPoint = null;
+      state.rotation = null;
+      map.__hrgCarLatLng = null;
+      map.__hrgCarRotation = null;
       return;
     }
 
@@ -215,15 +219,21 @@ export default function V104LiveCar({ position, heading = null, label = "HimRide
     }
     state.target = target;
 
-    /* direction */
+    /* Direction changes only when there is reliable movement. A stationary
+       car keeps its last heading instead of spinning due to GPS jitter. */
     let nextBearing = null;
-    if (state.lastPoint && distanceM(state.lastPoint, target) >= 4) {
-      nextBearing = bearingDeg(state.lastPoint, target);
+    const gps = heading === null || heading === "" ? NaN : Number(heading);
+    const speedMps = speed === null || speed === "" ? NaN : Number(speed);
+    const stationary = Number.isFinite(speedMps) && speedMps < 0.8;
+    const measuredAccuracy = accuracy === null || accuracy === "" ? 0 : Number(accuracy);
+    const minMovement = Math.max(8, Math.min(25, Number.isFinite(measuredAccuracy) ? measuredAccuracy : 8));
+    if (state.lastPoint && !stationary && distanceM(state.lastPoint, target) >= minMovement) {
+      nextBearing = Number.isFinite(gps) && gps >= 0 && speedMps >= 1.5
+        ? gps : bearingDeg(state.lastPoint, target);
       state.lastPoint = target;
     } else if (!state.lastPoint) {
       state.lastPoint = target;
-      const gps = Number(heading);
-      if (heading !== null && heading !== "" && Number.isFinite(gps) && gps >= 0) nextBearing = gps;
+      if (Number.isFinite(gps) && gps >= 0 && speedMps >= 1.5) nextBearing = gps;
     }
 
     const applyRotation = () => {
@@ -296,7 +306,7 @@ export default function V104LiveCar({ position, heading = null, label = "HimRide
       state.anim = p < 1 ? requestAnimationFrame(step) : null;
     };
     state.anim = requestAnimationFrame(step);
-  }, [map, position, heading, label]);
+  }, [map, position, heading, speed, accuracy, label]);
 
   return null;
 }

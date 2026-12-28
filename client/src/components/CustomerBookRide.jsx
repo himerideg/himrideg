@@ -1,3 +1,4 @@
+/* V117_RIDE_WORKFLOW */
 import { locationSuggestionAddress } from "../locationService";
 import React, {
   useEffect,
@@ -6,6 +7,10 @@ import React, {
 } from "react";
 
 import GoogleBookingMap, { bookingPoint } from "./GoogleBookingMap";
+import SchedulePicker from "./SchedulePicker";
+import RouteChoices from "./RouteChoices";
+import {normalizeRouteOptions} from "../routeAlternatives";
+import {isFutureSchedule} from "../rideWorkflow";
 import useCustomerLiveLocation, { gpsPickupText, bookingPinAddress, resolveBookingGps } from "./useCustomerLiveLocation";
 
 import {
@@ -412,6 +417,9 @@ function CustomerBookRide({
 
   const customerLocation = useCustomerLiveLocation(open);
   const [mapPickField, setMapPickField] = useState("");
+  const [routeOptions,setRouteOptions]=useState([]);
+  const [routeChoice,setRouteChoice]=useState(0);
+  const chooseRoute=(i)=>{const selected=routeOptions[i];if(!selected)return;setRouteChoice(i);setMapData(current=>({...current,distance:Number(selected.distanceKm.toFixed(1)),duration:Number(selected.durationMinutes.toFixed(1)),routeCoordinates:selected.coordinates,routeProvider:selected.provider}));};
   const mapPickVersion = useRef(0);
   const mapRef = useRef(null);
   const cancelMapPick = () => { mapPickVersion.current += 1; setMapPickField(""); };
@@ -427,10 +435,12 @@ function CustomerBookRide({
     return () => { mapPickVersion.current += 1; };
   }, [open]);
   useEffect(() => {
+    setRouteOptions([]);setRouteChoice(0);
     if (!open || aLat == null || bLat == null) return;
     const controller = new AbortController();
     setMapData((current) => ({ ...current, distance: 0, duration: 0, routeCoordinates: [] }));
-    getRoadRoute([aLat, aLng], [bLat, bLng], { signal: controller.signal }).then((result) => {
+    getRoadRoute([aLat, aLng], [bLat, bLng], { signal: controller.signal,alternatives:true }).then((result) => {
+      if (!controller.signal.aborted) setRouteOptions(normalizeRouteOptions(result));
       if (!controller.signal.aborted) setMapData((current) => ({
         ...current, distance: Number(result.distanceKm.toFixed(1)), duration: Number(result.durationMinutes.toFixed(1)),
         routeCoordinates: result.coordinates, routeProvider: result.provider
@@ -546,9 +556,10 @@ function CustomerBookRide({
   const handleSubmit = (
     event
   ) => {
-    createBooking(
-      event
-    );
+    if(booking.bookingMode==="schedule"&&!isFutureSchedule(booking.travelDate)){
+      event.preventDefault();setLocationMessage("Choose a future scheduled pickup time.");return;
+    }
+    createBooking(event);
   };
 
   const minimumScheduleTime =
@@ -772,37 +783,7 @@ function CustomerBookRide({
               </label>
             </div>
 
-            {booking.bookingMode ===
-              "schedule" && (
-              <label>
-                Schedule Date
-                &amp; Time
-
-                <b>*</b>
-
-                <input
-                  type="datetime-local"
-                  value={
-                    booking.travelDate ||
-                    ""
-                  }
-                  min={
-                    minimumScheduleTime
-                  }
-                  required
-                  onChange={(
-                    event
-                  ) => {
-                    changeBooking({
-                      travelDate:
-                        event
-                          .target
-                          .value,
-                    });
-                  }}
-                />
-              </label>
-            )}
+            {booking.bookingMode==="schedule"&&<SchedulePicker value={booking.travelDate} onChange={travelDate=>changeBooking({travelDate})}/>}
 
             <div className="cvTwoFields">
               <label>
@@ -1086,11 +1067,9 @@ function CustomerBookRide({
             <button
               type="submit"
               className="cvBookSubmit"
-              disabled={Boolean(
-                activeRide
-              )}
+              disabled={Boolean(activeRide&&booking.bookingMode!=="schedule")||Boolean(booking.bookingMode==="schedule"&&!isFutureSchedule(booking.travelDate))}
             >
-              {activeRide
+              {activeRide&&booking.bookingMode!=="schedule"
                 ? "Active ride already exists"
                 : "Book Ride →"}
             </button>
@@ -1109,6 +1088,7 @@ function CustomerBookRide({
               onCancel={cancelMapPick}
               onMyLocation={myLocationBusy ? undefined : useMyLocation}
             />
+            <RouteChoices routes={routeOptions} selected={routeChoice} onSelect={chooseRoute}/>
           </div>
         </div>
       </section>

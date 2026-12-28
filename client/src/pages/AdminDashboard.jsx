@@ -1,9 +1,13 @@
+/* V117_RIDE_WORKFLOW */
 import AdminAppUpdates from "../components/AdminAppUpdates";
 import React,{useEffect,useMemo,useState}from"react";
 import api from"../api";
 import"../admin-dashboard.css";
+import"../admin-test-mode.css";
 // ADD-ONLY V92: complaints, user lists, warnings, account deletion
 import AdminControlCenter from"../components/AdminControlCenter";
+import AdminDriverUpiVerification from"../components/AdminDriverUpiVerification";
+import {adminFareLabel,adminReceiptLabel,explicitTestRide} from "../rideWorkflow";
 import AdminCommissionPanel from"../components/AdminCommissionPanel";
 // V94: Commission ka naya naam "Platform Fee" + 3 km range
 import AdminPlatformFeePanel from"../components/AdminPlatformFeePanel";
@@ -63,17 +67,7 @@ function getLocationName(location,fallback="Location"){
   return fallback;
 }
 
-function getRideFare(ride){
-  const value=
-    ride?.estimatedFare??
-    ride?.fare?.estimatedFare??
-    ride?.fare?.totalFare??
-    ride?.fare?.finalFare??
-    0;
-
-  const number=Number(value);
-  return Number.isFinite(number)?number:0;
-}
+function getRideFare(ride){return adminFareLabel(ride);}
 
 function AdminDashboard({
   user,
@@ -96,6 +90,83 @@ function AdminDashboard({
   const[docPreviewType,setDocPreviewType]=useState("image");
   const[docLoading,setDocLoading]=useState(false);
   const[docBusyId,setDocBusyId]=useState("");
+
+  /* V76_ADMIN_DRIVER_TEST_MODE */
+  const[testModes,setTestModes]=useState({});
+  const[testDriverId,setTestDriverId]=useState("");
+  const[testModeBusy,setTestModeBusy]=useState("");
+
+  const loadDriverTestModes=async()=>{
+    try{
+      const{data}=await api.get("/admin/driver-test-modes");
+      const rows=data?.data?.testModes||[];
+      const next={};
+      rows.forEach(row=>{next[String(row.driverId)]={...row};});
+      setTestModes(next);
+    }catch(error){
+      console.error("Driver test mode list load error:",error?.response?.data?.message||error?.message);
+    }
+  };
+
+  useEffect(()=>{
+    loadDriverTestModes().catch(()=>{});
+  },[]);
+
+  useEffect(()=>{
+    if(!testDriverId&&drivers.length){
+      setTestDriverId(String(drivers[0]?._id||""));
+    }
+  },[drivers,testDriverId]);
+
+  const updateDriverTestMode=async(driver,enabled)=>{
+    if(!driver?._id)return;
+    try{
+      setTestModeBusy(String(driver._id));
+      const{data}=await api.patch("/admin/drivers/"+driver._id+"/test-mode",{enabled});
+      notify?.(data?.message||(enabled?"Test Mode ON":"Test Mode OFF"));
+      await Promise.all([loadDriverTestModes(),loadAdminData?.()]);
+    }catch(error){
+      notify?.(error?.response?.data?.message||"Test Mode update nahi hua");
+    }finally{
+      setTestModeBusy("");
+    }
+  };
+
+  const resetDriverTestPlatformFee=async(driver)=>{
+    if(!driver?._id)return;
+    if(!window.confirm((driver.name||"Driver")+" ki sirf TEST platform fee ₹0 karni hai? Ride history aur earnings preserve rahengi."))return;
+    try{
+      setTestModeBusy(String(driver._id));
+      const{data}=await api.post("/admin/drivers/"+driver._id+"/test-mode/reset-platform-fee",{});
+      notify?.(data?.message||"Test platform fee reset ho gayi");
+      await Promise.all([loadDriverTestModes(),loadAdminData?.()]);
+    }catch(error){
+      notify?.(error?.response?.data?.message||"Test platform fee reset nahi hui");
+    }finally{
+      setTestModeBusy("");
+    }
+  };
+
+  /* V79_ADMIN_TEST_HISTORY_RESET */
+  const resetDriverTestHistory=async(driver)=>{
+    if(!driver?._id)return;
+    const typed=window.prompt((driver.name||"Driver")+" ki Test Ride, Earning, Payment aur Platform Fee history permanently साफ करनी है. Confirm karne ke liye DELETE likho:");
+    if(String(typed||"").trim().toUpperCase()!=="DELETE"){
+      notify?.("History reset cancel kar di gayi");
+      return;
+    }
+    if(!window.confirm("Final confirmation: past Ride History, Earning/Payment records aur wallet totals delete/reset honge. Saved UPI/Bank/Profile safe rahenge."))return;
+    try{
+      setTestModeBusy(String(driver._id));
+      const{data}=await api.post("/admin/drivers/"+driver._id+"/test-mode/reset-history",{confirmation:"DELETE_TEST_HISTORY"});
+      notify?.(data?.message||"Test driver history reset ho gayi");
+      await Promise.all([loadDriverTestModes(),loadAdminData?.(),loadBookings?.()]);
+    }catch(error){
+      notify?.(error?.response?.data?.message||"Test driver history reset nahi hui");
+    }finally{
+      setTestModeBusy("");
+    }
+  };
 
   // Launch: wallet withdrawal management
   const[withdrawals,setWithdrawals]=useState([]);
@@ -542,9 +613,10 @@ function AdminDashboard({
     });
     const rejected=docs.filter(d=>d.verificationStatus==="rejected");
     const pending=docs.filter(d=>d.verificationStatus==="pending");
-    const verified=docs.filter(d=>REQUIRED_DOC_TYPES.includes(d.documentType)&&d.verificationStatus==="verified");
+    const expired=docs.filter(d=>d.expiryDate&&Number.isFinite(Date.parse(d.expiryDate))&&Date.parse(d.expiryDate)<Date.now());
+    const verified=docs.filter(d=>REQUIRED_DOC_TYPES.includes(d.documentType)&&d.verificationStatus==="verified"&&!expired.includes(d));
     const allVerified=verified.length>=REQUIRED_DOC_TYPES.length&&missing.length===0&&rejected.length===0;
-    return{missing,rejected,pending,verified,allVerified};
+    return{missing,rejected,pending,verified,expired,allVerified};
   };
 
   const getDriverStatus=driver=>{
@@ -556,7 +628,7 @@ function AdminDashboard({
       const health=getDocumentHealth(driver);
       if(!health.allVerified){
         return{
-          label:health.rejected.length>0?"⚠ Docs Rejected":"⚠ Docs Pending",
+          label:health.expired.length>0?"⚠ Docs Expired":health.rejected.length>0?"⚠ Docs Rejected":"⚠ Docs Pending",
           className:"waiting",
           warning:true
         };
@@ -694,7 +766,7 @@ function AdminDashboard({
               <div><small style={{color:"#aaa"}}>Vehicle</small><br/><strong>{docDriver?.driverProfile?.vehicle?.brand||""} {docDriver?.driverProfile?.vehicle?.model||""}</strong></div>
               <div><small style={{color:"#aaa"}}>Reg. Number</small><br/><strong>{docDriver?.driverProfile?.vehicle?.registrationNumber||"N/A"}</strong></div>
               <div><small style={{color:"#aaa"}}>Vehicle Type</small><br/><strong>{docDriver?.driverProfile?.vehicle?.vehicleType||"N/A"}</strong></div>
-              <div><small style={{color:"#aaa"}}>Terms Accepted</small><br/><strong>{docDriver?.driverProfile?.termsAccepted?"✅ Yes":"❌ No"}</strong></div>
+              <div><small style={{color:"#aaa"}}>Terms Accepted</small><br/><strong>{docDriver?.driverProfile?.termsAccepted && docDriver?.driverProfile?.termsAcceptedAt && docDriver?.driverProfile?.termsVersion === "2026-09-23"?"✅ Accepted":"Not recorded"}</strong></div>
               <div><small style={{color:"#aaa"}}>Approval Status</small><br/><strong style={{color:docDriver?.driverProfile?.approvalStatus==="approved"?"#4ade80":docDriver?.driverProfile?.approvalStatus==="rejected"?"#f87171":"#fbbf24"}}>{docDriver?.driverProfile?.approvalStatus||"pending"}</strong></div>
             </div>
 
@@ -757,6 +829,7 @@ function AdminDashboard({
               )}
             </div>
 
+            <AdminDriverUpiVerification driverId={docDriver._id}/>
             {/* Documents list */}
             <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(200px,1fr))",gap:"14px"}}>
               {(docDriver?.driverProfile?.documents||[]).length===0&&(
@@ -776,6 +849,7 @@ function AdminDashboard({
                     color:doc.verificationStatus==="verified"?"#4ade80":doc.verificationStatus==="rejected"?"#f87171":"#fbbf24"
                   }}>
                     ● {doc.verificationStatus||"pending"}
+                    {doc.expiryDate&&Number.isFinite(Date.parse(doc.expiryDate))&&<span> · Expires {new Date(doc.expiryDate).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata"})}{Date.parse(doc.expiryDate)<Date.now()?" · Expired":""}</span>}
                   </div>
                   {doc.documentUrl?(
                     <button
@@ -1433,6 +1507,75 @@ function AdminDashboard({
                 </div>
               </div>
 
+              <section className="adminTestModePanel">
+                <div className="adminTestModeHead">
+                  <div>
+                    <small>परीक्षण खाता नियंत्रण</small>
+                    <h3>Driver Test Mode</h3>
+                    <p>टेस्ट Driver पर प्लेटफॉर्म फीस का ₹100 लॉक बंद रहेगा। जरूरत हो तो केवल टेस्ट बकाया फीस ₹0 करें; Ride history और कुल कमाई नहीं मिटेगी।</p>
+                  </div>
+                  <span className="adminTestBadge">ADMIN ONLY</span>
+                </div>
+
+                <div className="adminTestModeControls">
+                  <label>
+                    टेस्ट Driver चुनें
+                    <select value={testDriverId} onChange={event=>setTestDriverId(event.target.value)}>
+                      <option value="">Driver चुनें</option>
+                      {drivers.map(driver=>(
+                        <option key={driver._id} value={driver._id}>
+                          {driver.name||"Driver"} {driver.phone?("• "+driver.phone):""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {(()=>{
+                    const selectedDriver=drivers.find(driver=>String(driver._id)===String(testDriverId));
+                    if(!selectedDriver)return null;
+                    const mode=testModes[String(selectedDriver._id)]||{enabled:false};
+                    const due=Math.max(0,Number(selectedDriver?.wallet?.commissionDue||0),Number(selectedDriver?.wallet?.cashCommissionDue||0));
+                    const busy=testModeBusy===String(selectedDriver._id);
+                    return(
+                      <div className="adminTestModeSelected">
+                        <div className="adminTestModeStatus">
+                          <strong>{selectedDriver.name||"Driver"}</strong>
+                          <span className={mode.enabled?"on":"off"}>{mode.enabled?"TEST MODE ON":"TEST MODE OFF"}</span>
+                          <b>बकाया प्लेटफॉर्म फीस: ₹{Math.ceil(due)}</b>
+                        </div>
+                        <div className="adminTestModeButtons">
+                          <button
+                            type="button"
+                            className={mode.enabled?"testOff":"testOn"}
+                            disabled={busy}
+                            onClick={()=>updateDriverTestMode(selectedDriver,!mode.enabled)}
+                          >
+                            {busy?"अपडेट हो रहा है…":mode.enabled?"Test Mode बंद करें":"Test Mode चालू करें"}
+                          </button>
+                          <button
+                            type="button"
+                            className="testReset"
+                            disabled={busy||!mode.enabled||due<=0}
+                            onClick={()=>resetDriverTestPlatformFee(selectedDriver)}
+                          >
+                            टेस्ट प्लेटफॉर्म फीस ₹0 करें
+                          </button>
+                          <button
+                            type="button"
+                            className="testHistoryReset"
+                            disabled={busy||!mode.enabled}
+                            onClick={()=>resetDriverTestHistory(selectedDriver)}
+                          >
+                            सारी Test History साफ करें
+                          </button>
+                        </div>
+                        <small>Fee Reset केवल बकाया फीस ₹0 करता है। “सारी Test History साफ करें” past Ride/Earning/Payment records और wallet totals reset करता है; saved UPI/Bank/Profile सुरक्षित रहते हैं।</small>
+                      </div>
+                    );
+                  })()}
+                </div>
+              </section>
+
               <div className="adminDriverGrid">
                 {filteredDrivers.map(driver=>{
                   const status=getDriverStatus(driver);
@@ -1489,10 +1632,9 @@ function AdminDashboard({
                           <span>Terms</span>
 
                           <strong>
-                            {driver?.driverProfile?.termsAccepted||
-                            driver?.termsAccepted
+                            {driver?.driverProfile?.termsAccepted && driver?.driverProfile?.termsAcceptedAt && driver?.driverProfile?.termsVersion === "2026-09-23"
                               ?"Accepted"
-                              :"Pending"}
+                              :"Not recorded"}
                           </strong>
                         </div>
                       </div>
@@ -1761,7 +1903,7 @@ function AdminDashboard({
                     </span>
 
                     <strong>
-                      ₹{getRideFare(ride)}
+                      {getRideFare(ride)}
                     </strong>
 
                     <div>
@@ -1770,8 +1912,9 @@ function AdminDashboard({
                           ride.status||"pending"
                         }`}
                       >
-                        {ride.status||"pending"}
+                        {ride.status||"pending"}{explicitTestRide(ride)?" · TEST":""}
                       </em>
+                      <small>{adminReceiptLabel(ride)}</small>
 
                       <button
                         type="button"
@@ -1898,8 +2041,10 @@ function AdminDashboard({
                           </p>
 
                           <p>
-                            Fare: ₹{getRideFare(ride)}
+                            Fare: {getRideFare(ride)}
                           </p>
+                          <p>Receipt: {adminReceiptLabel(ride)}</p>
+                          {explicitTestRide(ride)&&<p>TEST ONLY</p>}
 
                           <p>
                             Date: {ride.travelDate?new Date(ride.travelDate).toLocaleString("en-IN"):"Date unavailable"}

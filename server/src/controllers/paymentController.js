@@ -10,7 +10,7 @@ const {
 } = require("../utils/commissionPolicy");
 
 const getFare = (booking) =>
-  Number(booking?.finalFare ?? booking?.fare?.finalFare ?? 0) || 0;
+  Number(Number(booking?.finalFare) > 0 ? booking.finalFare : booking?.fare?.finalFare ?? 0) || 0;
 
 function paymentPlanOf(booking) {
   const plan = String(booking?.paymentPlan || "").trim();
@@ -218,6 +218,7 @@ async function applyCapturedPayment(booking, paymentEntity, { signature = "" } =
     throw error;
   }
 
+  if(booking.payment?.gateway==="driver_upi")throw Object.assign(new Error("Direct UPI cannot be reconciled through Razorpay"),{statusCode:409});
   if (booking.paymentStatus === "paid") {
     // ADD-ONLY V91: driver ne cash confirm kar diya tha aur customer ne phir
     // bhi online pay kar diya — admin refund ke liye clear log.
@@ -278,6 +279,8 @@ function paymentError(res, error, fallback) {
 }
 
 exports.createPaymentOrder = async (req, res) => {
+  return res.status(409).json({success:false,code:"DIRECT_DRIVER_PAYMENT_REQUIRED",message:"Ride fare is paid directly to the assigned driver. Use the updated app."});
+  /* Historical order creation retained for audit, but unreachable. */
   try {
     const { bookingId } = req.body;
     if (!bookingId) return res.status(400).json({ success: false, message: "Booking ID required hai" });
@@ -287,6 +290,7 @@ exports.createPaymentOrder = async (req, res) => {
     const booking = await Booking.findById(bookingId);
     if (!booking) return res.status(404).json({ success: false, message: "Booking nahi mili" });
     ensureOwner(req, booking);
+    if (req.user?.role!=="customer" || getCustomerId(booking)!==String(req.user._id)) return res.status(403).json({success:false,code:"CUSTOMER_ONLY",message:"Only the booking customer may select payment."});
     if (booking.cashReportedAt && booking.paymentStatus !== "paid") {
       return res.status(409).json({
         success: false, code: "CASH_ALREADY_REPORTED",
@@ -534,6 +538,7 @@ exports.markPaymentFailed = async (req, res) => {
     if (!booking) return res.status(404).json({ success: false, message: "Booking nahi mili" });
     ensureOwner(req, booking);
 
+    if(booking.onlinePaymentRequestedAt || booking.payment?.gateway==="driver_upi") return res.status(409).json({success:false,code:"DIRECT_PAYMENT_PENDING",message:"Direct UPI requires driver receipt confirmation."});
     if (booking.paymentStatus !== "paid") {
       booking.paymentStatus = "failed";
       booking.paymentFailedAt = new Date();
@@ -556,6 +561,7 @@ exports.selectCashPayment = async (req, res) => {
     const booking = await Booking.findById(bookingId);
     if (!booking) return res.status(404).json({ success: false, message: "Booking nahi mili" });
     ensureOwner(req, booking);
+    if (req.user?.role!=="customer" || getCustomerId(booking)!==String(req.user._id)) return res.status(403).json({success:false,code:"CUSTOMER_ONLY",message:"Only the booking customer may select payment."});
     if (booking.cashReportedAt && booking.paymentStatus !== "paid") {
       return res.status(409).json({
         success: false, code: "CASH_ALREADY_REPORTED",
@@ -571,13 +577,10 @@ exports.selectCashPayment = async (req, res) => {
       return res.status(400).json({ success: false, message: "Payment already complete hai" });
     }
 
-    booking.paymentMethod = "cash";
-    booking.paymentStatus = "pending";
-    booking.cashSelectedAt = new Date();
-    booking.paymentChoiceAfterRide = "cash";
-    booking.paymentFailureReason = "";
-    syncEmbeddedPayment(booking);
-    await booking.save();
+    const selected = await Booking.findOneAndUpdate({_id: booking._id, customer:req.user._id, status:"completed", paymentStatus:{$ne:"paid"},onlinePaymentRequestedAt:null,cashReportedAt:null,razorpayOrderId:{$in:[null,""]},"payment.gateway":{$nin:["driver_upi","razorpay"]}}, {$set:{paymentMethod:"cash",paymentStatus:"pending",cashSelectedAt:new Date(),paymentChoiceAfterRide:"cash",paymentFailureReason:"","payment.method":"cash","payment.status":"pending","payment.gateway":"cash"}},{new:true});
+    if(!selected) return res.status(409).json({success:false,code:"PAYMENT_CHANGED",message:"Another payment is in progress. Do not pay twice."});
+    booking.cashSelectedAt=selected.cashSelectedAt;
+
 
     const io = req.app.get("io");
     const driverId = getDriverId(booking);
@@ -671,6 +674,9 @@ exports.confirmCashPayment = async (req, res) => {
       return res.status(400).json({ success: false, message: "Ride complete hone ke baad cash confirm karo" });
     }
 
+    if (booking.paymentStatus !== "paid" && (booking.onlinePaymentRequestedAt || booking.razorpayOrderId || booking.payment?.gateway === "driver_upi" || booking.payment?.gateway === "razorpay")) {
+      return res.status(409).json({success:false,code:"ONLINE_PAYMENT_PENDING",message:"Online payment needs its matching receipt confirmation."});
+    }
     if (booking.paymentStatus === "paid") {
       await releaseDriverAfterPaidBooking(booking);
       await walletService.settleRidePayment(booking._id);
@@ -749,7 +755,8 @@ exports.confirmCashPayment = async (req, res) => {
     booking.driverPayableAmount = commissionData.driverPayable;
     booking.paymentFailureReason = "";
     syncEmbeddedPayment(booking);
-    await booking.save();
+    const confirmed = await Booking.findOneAndUpdate({_id:booking._id,driver:booking.driver,status:"completed",paymentStatus:{$ne:"paid"},onlinePaymentRequestedAt:null,razorpayOrderId:{$in:[null,""]},"payment.gateway":{$nin:["driver_upi","razorpay"]}},{$set:{platformCommissionPercent:commissionPercent,paymentMethod:"cash",paymentChoiceAfterRide:"cash",paymentStatus:"paid",paidAt:booking.paidAt,platformCommissionAmount:commissionAmount,driverPayableAmount:commissionData.driverPayable,paymentFailureReason:"",cashSelectedAt:booking.cashSelectedAt,"payment.method":"cash","payment.status":"paid","payment.gateway":"cash","payment.paidAt":booking.paidAt}}, {new:true});
+    if(!confirmed) return res.status(409).json({success:false,code:"PAYMENT_CHANGED",message:"Payment state changed; refresh before confirming."});
 
     // Assigned driver Cash Received confirmation is the payment authority.
     await releaseDriverAfterPaidBooking(booking);
@@ -890,7 +897,7 @@ exports.confirmOnlinePaymentReceipt = async (req, res) => {
 exports.getPaymentStatus = async (req, res) => {
   try {
     const booking = await Booking.findById(req.params.bookingId).select(
-      "customer driver payment paymentMethod paymentStatus paymentChoiceAfterRide razorpayOrderId razorpayPaymentId paidAt paymentFailedAt paymentFailureReason paymentAttemptCount cashSelectedAt cashReportedAt cashReminderCount cashReminderLastAt rideReleased finalFare driverOfferedFare estimatedFare fare platformCommissionAmount driverPayableAmount walletSettlementStatus walletSettledAt status"
+      "customer driver payment paymentMethod paymentStatus paymentChoiceAfterRide razorpayOrderId razorpayPaymentId paidAt paymentFailedAt paymentFailureReason paymentAttemptCount cashSelectedAt cashReportedAt cashReminderCount cashReminderLastAt rideReleased onlinePaymentRequestedAt customerReleasedAt finalFare driverOfferedFare estimatedFare fare platformCommissionAmount driverPayableAmount walletSettlementStatus walletSettledAt status"
     );
     if (!booking) return res.status(404).json({ success: false, message: "Booking nahi mili" });
 

@@ -31,6 +31,7 @@ const directDriverPaymentSchema = new mongoose.Schema(
       required: true,
       min: 0
     },
+    payoutMethod: { type: mongoose.Schema.Types.ObjectId, ref: "DriverPayoutMethod", default: null },
     destinationMasked: {
       type: String,
       trim: true,
@@ -38,7 +39,7 @@ const directDriverPaymentSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["ready", "claimed", "confirmed", "cancelled"],
+      enum: ["ready", "awaiting_driver_receipt", "claimed", "confirmed", "cancelled"],
       default: "ready",
       index: true
     },
@@ -46,6 +47,8 @@ const directDriverPaymentSchema = new mongoose.Schema(
       type: Date,
       default: null
     },
+    cancelledAt:{type:Date,default:null},
+    cancellationReason:{type:String,default:""},
     confirmedAt: {
       type: Date,
       default: null

@@ -507,10 +507,10 @@ function isHardRefreshFailure(refreshError) {
   );
 }
 
-function dispatchUnauthorized(reason = "session_expired") {
+function dispatchUnauthorized(reason = "session_expired", role = getExpectedSessionRole()) {
   window.dispatchEvent(
     new CustomEvent("himrideg:unauthorized", {
-      detail: { reason }
+      detail: { reason, role }
     })
   );
 }
@@ -791,6 +791,24 @@ api.interceptors.response.use(
     |
     */
 
+    // Admin sessions use the existing admin bearer; never rotate through a rider cookie.
+    if (status === 401 && !isAuthRequest && getExpectedSessionRole() === "admin") {
+      const requestIsMe = cleanRequestPath === "/admin/me" || cleanRequestPath.endsWith("/api/v2/admin/me");
+      let invalid = !getSavedToken() || requestIsMe;
+      if (!invalid) {
+        try {
+          await axios.get(`${apiBaseUrl}/admin/me`, { headers: { Authorization: `Bearer ${getSavedToken()}` }, withCredentials: false, timeout: 8000 });
+        } catch (verifyError) {
+          invalid = [401, 403].includes(verifyError?.response?.status);
+        }
+      }
+      if (invalid && getExpectedSessionRole() === "admin") {
+        clearLoginData();
+        dispatchUnauthorized("admin_session_invalid", "admin");
+      }
+      return Promise.reject(error);
+    }
+
     if (
       status === 401 &&
       !isAuthRequest &&
@@ -959,10 +977,11 @@ api.interceptors.response.use(
           hardSessionFailure &&
           !paymentRequest
         ) {
+          const expiredRole = getExpectedSessionRole();
           clearLoginData();
 
           dispatchUnauthorized(
-            "refresh_session_invalid"
+            "refresh_session_invalid", expiredRole
           );
         } else if (paymentRequest) {
           console.warn(
@@ -1035,10 +1054,11 @@ api.interceptors.response.use(
         );
 
       if (explicitRoleMismatch) {
+        const expiredRole = getExpectedSessionRole();
         clearLoginData();
 
         dispatchUnauthorized(
-          "protected_role_mismatch"
+          "protected_role_mismatch", expiredRole
         );
       }
     }
@@ -1069,10 +1089,11 @@ api.interceptors.response.use(
       */
 
       if (!paymentRequest) {
+        const expiredRole = getExpectedSessionRole();
         clearLoginData();
 
         dispatchUnauthorized(
-          "protected_request_unauthorized"
+          "protected_request_unauthorized", expiredRole
         );
       }
     }

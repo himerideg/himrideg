@@ -296,6 +296,7 @@ function emitFareUpdate(
         {
           title: pushTitle,
           body: pushBody,
+          ...(eventName==="fare:driver-offered"?{categoryId:"HIMRIDEG_CUSTOMER_FARE_INITIAL"}:eventName==="fare:final-offered"?{categoryId:"HIMRIDEG_CUSTOMER_FARE_FINAL"}:{}),
           data: {
             type: "fare_update",
             soundEvent: pushSoundEvent,

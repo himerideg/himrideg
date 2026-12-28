@@ -1,3 +1,7 @@
+/* V117_RIDE_WORKFLOW */
+/* V116_TRUSTED_ACTIVE_RIDE_GPS */
+import { useAssignedRideFix } from "../hooks/useRideGps";
+import { normalizeRideFix } from "../rideLiveLocation";
 import React, {
   useCallback,
   useEffect,
@@ -10,7 +14,9 @@ import api from "../api";
 import socket from "../socket";
 import RideMap from "../RideMap";
 import CustomerBookRide from "../components/CustomerBookRide";
-import PaymentModal from "../components/paymentmodal";
+import RideSettlementModal from "../components/RideSettlementModal";
+import AssignedVehiclePhoto from "../components/AssignedVehiclePhoto";
+import { isUpcomingScheduled,customerReleased,directPending,cashReported,onRoad,canOpenSettlement,scheduleLabel,scheduleReminderLabel,lockedFare as v117LockedFare } from "../rideWorkflow";
 // V113 ADD-ONLY: "Driver ne payment confirm ki" + "Payment nahi di" report
 import V113CustomerPaymentNotice from "../components/V113CustomerPaymentNotice";
 // ADD-ONLY V91: official personal details (Gender + DOB lock)
@@ -18,10 +24,16 @@ import V91PersonalDetails from "../components/V91PersonalDetails";
 // ADD-ONLY V92: driver complaint + account delete request
 import { ReportDriverButton, AccountDeletionSection } from "../components/V92Support";
 import ResponseTimeoutBadge from "../components/ResponseTimeoutBadge";
+import CustomerSafetyPage from "../components/CustomerSafetyPage";
 import { playHimRideGEventSound } from "../utils/himridegSounds";
 
 import "../dashboard.css";
 import "../customer-dashboard-v2.css";
+import "../customer-mobile-app-parity.css";
+// V90_CUSTOMER_IMPORTS
+import WebLanguagePicker from "../i18n/WebLanguagePicker";
+import { useAppLanguage } from "../i18n/AppLanguageProvider";
+import "../i18n/v90-dashboard-language.css";
 import "../payment-modal.css";
 import "../fare-negotiation.css";
 // ADD-ONLY V91: visibility + profile styles (loads last)
@@ -77,13 +89,8 @@ const pickupOf = (ride) =>
 const dropOf = (ride) =>
   addressOf(ride?.dropoff || ride?.drop || ride?.dropAddress, "Destination");
 
-const fareOf = (ride) =>
-  Number(
-    ride?.finalFare ??
-      ride?.fare?.finalFare ??
-      ride?.driverOfferedFare ??
-      0
-  ) || 0;
+const fareOf = (ride) => v117LockedFare(ride)||
+  (ride?.fareStatus!=="fare_accepted"?Math.max(0,Number(ride?.driverOfferedFare||0)):0);
 
 /*
 |--------------------------------------------------------------------------
@@ -93,12 +100,7 @@ const fareOf = (ride) =>
 | lekin actual payment amount kabhi estimated/offer se nahi banega.
 | Customer payment ke liye sirf finalFare / fare.finalFare valid hai.
 */
-const lockedFareOf = (ride) =>
-  Number(
-    ride?.finalFare ??
-      ride?.fare?.finalFare ??
-      0
-  ) || 0;
+const lockedFareOf = v117LockedFare;
 
 const advancePaidOf = (ride) => Math.max(0, Number(ride?.advancePaidAmount || 0) || 0);
 
@@ -164,18 +166,11 @@ const hasActiveAdvanceRequest = (ride) =>
       )
   );
 
-const canCustomerPayRide = (ride, paidBookingIds = new Set()) => {
-  const status = String(ride?.status || "").toLowerCase();
-  return Boolean(
-    ride &&
-      isFinalFareLocked(ride) &&
-      (
-        hasActiveAdvanceRequest(ride) ||
-        status === "payment_pending" ||
-        (status === "completed" && !isRidePaid(ride, paidBookingIds))
-      )
-  );
-};
+const canCustomerPayRide = (ride, paidBookingIds = new Set()) => Boolean(
+  ride && !isRidePaid(ride,paidBookingIds) && (canOpenSettlement(ride)||directPending(ride)||cashReported(ride))
+);
+const canAutoOpenPayment = (ride, paidBookingIds) => canCustomerPayRide(ride,paidBookingIds)
+  && !customerReleased(ride) && !directPending(ride) && !cashReported(ride);
 
 const distanceOf = (ride) =>
   Number(
@@ -209,6 +204,12 @@ const statusText = (status) =>
     completed: "Completed",
     cancelled: "Cancelled",
   })[status] || "Pending";
+
+/* V75_CUSTOMER_CONTACT_GATE */
+const canUseV75RideContact = (ride) =>
+  ["driver_arriving", "driver_arrived", "arrived", "started", "payment_pending"].includes(
+    String(ride?.status || "").trim().toLowerCase()
+  );
 
 function initials(name = "Customer") {
   return name
@@ -485,14 +486,14 @@ function FareNegotiationUI({ ride, onAccept, onCounter, onReject }) {
                 setShowCounterInput(true)
               }
             >
-              💬 Counter Offer
+              💬 Your Offer
             </button>
           </div>
         ) : (
           <div className="fareCounterInput">
             <input
               type="number"
-              placeholder="One-time counter fare (₹)"
+              placeholder="Your offer (₹)" inputMode="numeric"
               value={counterInput}
               onChange={(event) =>
                 setCounterInput(
@@ -527,7 +528,7 @@ function FareNegotiationUI({ ride, onAccept, onCounter, onReject }) {
                   setShowCounterInput(false);
                 }}
               >
-                Send Counter ₹{counterInput || "?"}
+                Send Your Offer ₹{counterInput || "?"}
               </button>
 
               <button
@@ -1290,6 +1291,15 @@ function MobileNavIcon({ type }) {
     );
   }
 
+  if (type === "safety") {
+    return (
+      <svg {...commonProps}>
+        <path d="M12 3 20 6v5c0 5.1-3.4 8.6-8 10-4.6-1.4-8-4.9-8-10V6z" />
+        <path d="m9.2 12 1.8 1.8 4-4" />
+      </svg>
+    );
+  }
+
   if (type === "wallet") {
     return (
       <svg {...commonProps}>
@@ -1308,6 +1318,7 @@ function MobileNavIcon({ type }) {
   );
 }
 
+
 function CustomerDashboard({
   user,
   booking,
@@ -1323,6 +1334,8 @@ function CustomerDashboard({
 }) {
   const [bookOpen, setBookOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  // V90_CUSTOMER_LANGUAGE_HOOK
+  const v90Language = useAppLanguage();
 
   /*
   |--------------------------------------------------------------------------
@@ -1383,6 +1396,11 @@ function CustomerDashboard({
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   // ADD-ONLY V91: customer "Baad me pay karunga" — popup baar-baar nahi khulega
   const payLaterIdsRef = useRef(new Set());
+  const releasedRideIdsRef=useRef(new Set());
+  const [workflowNotice,setWorkflowNotice]=useState("");
+  const [workflowNow,setWorkflowNow]=useState(Date.now);
+  useEffect(()=>{const timer=window.setInterval(()=>setWorkflowNow(Date.now()),15000);return()=>window.clearInterval(timer)},[]);
+  const [otpDismissed,setOtpDismissed]=useState(false);
   const [paymentBooking, setPaymentBooking] = useState(null);
   const [paidBookingIds, setPaidBookingIds] = useState(new Set());
 
@@ -1435,6 +1453,9 @@ function CustomerDashboard({
     alternativePhone: user?.alternativePhone || "",
     email: user?.email || "",
     profileImage: user?.profileImage || "",
+    // V90_CUSTOMER_PROFILE_STATE — same fields as the app profile
+    gender: user?.gender || "",
+    dateOfBirth: String(user?.dateOfBirth || "").slice(0, 10),
   });
 
   // Sync localBookings with prop
@@ -1442,30 +1463,13 @@ function CustomerDashboard({
     setLocalBookings(bookings);
   }, [bookings]);
 
-  const activeRide = useMemo(
-    () => localBookings.find((ride) => ACTIVE_STATUSES.includes(ride.status)) || null,
-    [localBookings]
-  );
-
-  const completedRides = useMemo(
-    () => localBookings.filter((ride) => ride.status === "completed"),
-    [localBookings]
-  );
-
-  const scheduledRides = useMemo(
-    () =>
-      localBookings.filter(
-        (ride) =>
-          !["completed", "cancelled"].includes(ride.status) &&
-          dateOf(ride).getTime() > Date.now() + 5 * 60 * 1000
-      ),
-    [localBookings]
-  );
-
-  const activeRides = useMemo(
-    () => localBookings.filter((ride) => ACTIVE_STATUSES.includes(ride.status)),
-    [localBookings]
-  );
+  const selectableActive = (ride) => ACTIVE_STATUSES.includes(ride.status)
+    && !isUpcomingScheduled(ride,workflowNow) && !customerReleased(ride)
+    && !releasedRideIdsRef.current.has(idOf(ride));
+  const activeRide = useMemo(()=>localBookings.find(selectableActive)||null,[localBookings,workflowNow]);
+  const completedRides = useMemo(()=>localBookings.filter(ride=>["completed","cancelled","expired"].includes(ride.status)||customerReleased(ride)||releasedRideIdsRef.current.has(idOf(ride))),[localBookings]);
+  const scheduledRides = useMemo(()=>localBookings.filter(ride=>isUpcomingScheduled(ride,workflowNow)).sort((a,b)=>dateOf(a)-dateOf(b)),[localBookings,workflowNow]);
+  const activeRides = useMemo(()=>localBookings.filter(selectableActive),[localBookings,workflowNow]);
 
   const tabRides =
     rideTab === "completed"
@@ -1492,11 +1496,12 @@ function CustomerDashboard({
     "Number pending";
   const driverPhoto =
     driver?.profileImage || driver?.photo || activeRide?.driverPhoto || "";
-  const driverLocation =
-    activeRide?.driverLocation ||
-    activeRide?.currentDriverLocation ||
-    driver?.currentLocation ||
-    null;
+  const reportedDriverLocation =
+    [activeRide?.driverLocation, activeRide?.currentDriverLocation, driver?.currentLocation]
+      .find((location) => normalizeRideFix(location)) || null;
+  const driverLocation = useAssignedRideFix(
+    idOf(activeRide), reportedDriverLocation, Boolean(activeRide)
+  );
 
   const requestedVehicleType =
     vehicleTypeText(
@@ -1535,9 +1540,18 @@ function CustomerDashboard({
     ].includes(String(activeRide?.status || "").toLowerCase()) &&
     !driverLocation;
 
-  const canCancel =
-    activeRide &&
-    !["started", "completed", "cancelled"].includes(activeRide.status);
+  const canCancel = activeRide && ["pending","searching","searching_driver","driver_assigned","accepted","fare_offered","negotiating","fare_accepted","driver_arriving","driver_arrived","arrived"].includes(activeRide.status);
+  const otpAvailable=Boolean(rideOtpPopup && rideOtpPopup.bookingId===idOf(activeRide) &&
+    ["driver_arrived","arrived"].includes(activeRide?.status) && !activeRide?.startOtpVerified &&
+    !activeRide?.rideStartOtp?.verified && !activeRide?.otpVerified &&
+    Date.parse(rideOtpPopup.expiresAt)>workflowNow);
+  useEffect(()=>{
+    const onCashReported=(e)=>{const bid=String(e?.bookingId||"");if(!bid||e.rideReleased!==true)return;releasedRideIdsRef.current.add(bid);payLaterIdsRef.current.add(bid);setLocalBookings(old=>old.map(r=>idOf(r)===bid?{...r,...e}:r));setPaymentBooking(old=>idOf(old)===bid?null:old);if(idOf(paymentBooking)===bid)setShowPaymentModal(false);loadBookings?.();};
+    socket.on("payment:cash-reported",onCashReported);return()=>socket.off("payment:cash-reported",onCashReported);
+  },[paymentBooking,loadBookings]);
+  const activeTitle=activeRide?.status==="driver_arriving"?`${driverName} is on the way to pick you up`:
+    ["driver_arrived","arrived"].includes(activeRide?.status)?`${driverName} has arrived`:
+      activeRide?.status==="started"?`On your way with ${driverName}`:statusText(activeRide?.status);
 
 
   /*
@@ -1688,8 +1702,9 @@ function CustomerDashboard({
       setRideOtpPopup({
         bookingId: String(payload?.bookingId || payload?.data?.booking?._id || ""),
         otp,
-        expiresAt: payload?.data?.expiresAt || payload?.expiresAt || null
+        expiresAt: payload?.data?.expiresAt || payload?.expiresAt || new Date(Date.now()+600000).toISOString()
       });
+      setOtpDismissed(false);
     };
 
     const handleOtpVerified = (payload = {}) => {
@@ -1959,7 +1974,7 @@ function CustomerDashboard({
         _id: currentRide?._id || data?._id || bid,
       };
 
-      if (!canCustomerPayRide(mergedRide, paidBookingIds)) {
+      if (!canAutoOpenPayment(mergedRide, paidBookingIds)||releasedRideIdsRef.current.has(bid)||payLaterIdsRef.current.has(bid)) {
         return;
       }
 
@@ -1991,29 +2006,15 @@ function CustomerDashboard({
 
       // Launch-safe: advance events are preserved as data, but payment UI opens
       // only after the backend-authoritative completed + unpaid state.
-      if (canCustomerPayRide(mergedRide, paidBookingIds)) {
+      if (canAutoOpenPayment(mergedRide, paidBookingIds)&&!releasedRideIdsRef.current.has(bid)&&!payLaterIdsRef.current.has(bid)) {
         setPaymentBooking(mergedRide);
         setShowPaymentModal(true);
       }
     };
 
-    const handlePaidAwaitingDriver = (data = {}) => {
-      const bid = String(data?.bookingId || "");
-      if (!bid) return;
-      playHimRideGEventSound("online_payment_success").catch(() => {});
-      setLocalBookings((prev) =>
-        prev.map((ride) =>
-          idOf(ride) === bid
-            ? { ...ride, ...data, status: "completed", paymentStatus: "paid", paymentMethod: "online" }
-            : ride
-        )
-      );
-      setPaymentBooking((current) =>
-        current && idOf(current) === bid
-          ? { ...current, ...data, status: "completed", paymentStatus: "paid", paymentMethod: "online" }
-          : current
-      );
-      setShowPaymentModal(true);
+    const handlePaidAwaitingDriver = () => {
+      // Await canonical receipt state; a payment intent/pre-confirm isn't Paid.
+      loadBookings?.();
     };
 
     const handlePaymentPlanUpdated = (data = {}) => {
@@ -2039,6 +2040,9 @@ function CustomerDashboard({
       const paymentMethod = String(data?.paymentMethod || "").toLowerCase();
       const bid = String(data?.bookingId || "");
       if (!bid) return;
+      if(String(data?.paymentStatus||data?.payment?.status||data?.booking?.paymentStatus||"").toLowerCase()!=="paid"){
+        loadBookings?.();return;
+      }
 
       /*
       | Cash confirmation compatibility me server payment:confirmed aur
@@ -2169,20 +2173,15 @@ function CustomerDashboard({
     if (!AUTO_PAYMENT_MODAL_ENABLED) return;
 
     const paymentFlowRide = localBookings.find((ride) =>
-      canCustomerPayRide(ride, paidBookingIds) &&
+      canAutoOpenPayment(ride, paidBookingIds) &&
+      !releasedRideIdsRef.current.has(idOf(ride)) &&
       // ADD-ONLY V91: pay-later ride auto-popup nahi kholti
       !ride?.customerPayLaterAt &&
       !payLaterIdsRef.current.has(idOf(ride))
     );
 
-    if (!paymentFlowRide) {
-      const currentStatus = String(paymentBooking?.status || "").toLowerCase();
-      if (showPaymentModal && currentStatus === "completed") {
-        setShowPaymentModal(false);
-        setPaymentBooking(null);
-      }
-      return;
-    }
+    if (!paymentFlowRide) return; // a manually reopened pending receipt stays visible
+    if (showPaymentModal && idOf(paymentBooking)!==idOf(paymentFlowRide)) return;
 
     const bid = idOf(paymentFlowRide);
     if (!bid) return;
@@ -2645,6 +2644,9 @@ function CustomerDashboard({
         alternativePhone: profile.alternativePhone.trim(),
         email: profile.email.trim(),
         profileImage: profile.profileImage,
+        // V90_CUSTOMER_PROFILE_SEND
+        gender: profile.gender || "",
+        dateOfBirth: profile.dateOfBirth || "",
       });
       const updatedUser = data?.data?.user || data?.user || data?.data;
       if (updatedUser?._id) {
@@ -2656,6 +2658,9 @@ function CustomerDashboard({
           alternativePhone: updatedUser.alternativePhone || "",
           email: updatedUser.email || "",
           profileImage: updatedUser.profileImage || "",
+          // V90_CUSTOMER_PROFILE_SAVED — show what the server saved
+          gender: updatedUser.gender || "",
+          dateOfBirth: String(updatedUser.dateOfBirth || "").slice(0, 10),
         });
         onUserUpdate?.(updatedUser);
       }
@@ -2714,7 +2719,7 @@ function CustomerDashboard({
   }, []);
 
   const scrollToRides = (tab) => {
-    setCustomerPage("dashboard");
+    setCustomerPage("rides");
     setRideTab(tab);
 
     window.setTimeout(() => {
@@ -2772,7 +2777,7 @@ function CustomerDashboard({
      Render
   ────────────────────────────────────────────────────────────────── */
   return (
-    <div className="customerV2">
+    <div className={`customerV2 customerPage-${customerPage}`}>
       {/* V113: driver payment confirm notice + report */}
       <V113CustomerPaymentNotice />
       <header className="cvTopbar">
@@ -2835,7 +2840,8 @@ function CustomerDashboard({
         </div>
       </header>
 
-      <main className="cvMain">
+      <main className={`cvMain ${onRoad(activeRide)&&customerPage==="dashboard"?"hrgV117CustomerActive":""}`}>
+        {workflowNotice&&<p role="status" className="hrgV117Notice">{workflowNotice}</p>}
         {customerPage === "wallet" ? (
           <CustomerWalletPage
             rides={localBookings}
@@ -2847,8 +2853,36 @@ function CustomerDashboard({
             onShowCompleted={() => scrollToRides("completed")}
             onRefresh={loadBookings}
           />
+        ) : customerPage === "safety" ? (
+          <CustomerSafetyPage activeRide={activeRide} onBack={openDashboardPage} />
         ) : (
           <>
+        <section className="cvAppMobileHome">
+          <div className="cvAppLocationRow">
+            <span>⌾</span>
+            <strong>{activeRide ? pickupOf(activeRide).split(",")[0] : "Himachal Pradesh"}</strong>
+            <button type="button" onClick={() => scrollToRides("active")}>🔔{activeRides.length > 0 ? <b>{activeRides.length > 9 ? "9+" : activeRides.length}</b> : null}</button>
+          </div>
+          <div className="cvAppBanner">
+            <div className="cvAppBannerShade" />
+            <div className="cvAppBannerCopy">
+              <small>Hello,</small>
+              <h2>{String(profile.name || "Customer").trim().split(/\s+/)[0]}</h2>
+              {activeRide ? (
+                <>
+                  <p><span>{pickupOf(activeRide)}</span><b>→</b><strong>{dropOf(activeRide)}</strong></p>
+                  <button type="button" onClick={() => document.getElementById("customer-active-ride")?.scrollIntoView({ behavior: "smooth" })}>{statusText(activeRide.status)} · Open ride →</button>
+                </>
+              ) : (
+                <>
+                  <p className="cvAppTravel">Travel <strong>With Us</strong></p>
+                  <button type="button" className="cvAppGo" onClick={openBookRide}>GO <b>›</b></button>
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+
         <section className="cvHero">
           <div>
             <h1>
@@ -2885,9 +2919,9 @@ function CustomerDashboard({
         </section>
 
         <section className="cvOverview">
-          <article className="cvActiveRide">
+          <article className="cvActiveRide" id="customer-active-ride">
             <header>
-              <h2>Your Active Ride</h2>
+              <h2>{onRoad(activeRide)?activeTitle:"Your Active Ride"}</h2>
               <span className={activeRide ? "live" : "idle"}>
                 ● {activeRide ? "Live" : "No active ride"}
               </span>
@@ -2986,13 +3020,10 @@ function CustomerDashboard({
                     </div>
                     {/* V114: gaadi number sirf "Go to Pickup" ke baad */}
                     <p>
-                      {["driver_arriving", "driver_arrived", "arrived", "started", "ongoing", "in_progress"].includes(
-                        String(activeRide?.status || "").toLowerCase()
-                      )
-                        ? vehicleNumber
-                        : "Number: driver pickup ke liye chalega tab dikhega"}
+                      {onRoad(activeRide) ? vehicleNumber : "Vehicle number appears after fare acceptance"}
                     </p>
                     <p>{vehicleName}</p>
+                    {onRoad(activeRide)&&<AssignedVehiclePhoto bookingId={idOf(activeRide)} plate={vehicleNumber}/>}
                     <p className="cvRequestedVehicle">
                       <strong>Requested:</strong> {requestedVehicleType}
                     </p>
@@ -3015,18 +3046,18 @@ function CustomerDashboard({
 
                 <div className="cvRideActions">
                   <button
-                    disabled={!driverPhone}
+                    disabled={!driverPhone || !canUseV75RideContact(activeRide)}
                     onClick={() => {
-                      if (driverPhone) window.location.href = `tel:${driverPhone}`;
+                      if (driverPhone && canUseV75RideContact(activeRide)) window.location.href = `tel:${driverPhone}`;
                     }}
                   >
                     ☎ Call Driver
                   </button>
 
                   <button
-                    disabled={!driverPhone}
+                    disabled={!driverPhone || !canUseV75RideContact(activeRide)}
                     onClick={() => {
-                      if (!driverPhone) return;
+                      if (!driverPhone || !canUseV75RideContact(activeRide)) return;
 
                       const message = encodeURIComponent(
                         `Namaste, main HimRideG booking ${activeRide?.bookingNumber || idOf(activeRide) || ""} ke baare mein message kar raha/rahi hoon.`
@@ -3058,6 +3089,7 @@ function CustomerDashboard({
                       </button>
                     )}
 
+                  {["driver_arrived","arrived"].includes(activeRide.status)&&<button type="button" disabled={!otpAvailable} onClick={()=>setOtpDismissed(false)}>{otpAvailable?"Show ride OTP":"Waiting for driver to generate OTP"}</button>}
                   {canCancel && (
                     <button className="danger" onClick={cancelActiveRide}>
                       Cancel Ride
@@ -3077,12 +3109,12 @@ function CustomerDashboard({
 
           <article className="cvLiveMap">
             <header>
-              <h2>Live Route</h2>
+              <h2>{onRoad(activeRide)?activeTitle:"Live Route"}</h2>
               <span>
                 {activeRide
                   ? waitingForDriverGps
-                    ? `${statusText(activeRide.status)} • GPS connecting`
-                    : `${statusText(activeRide.status)}${
+                    ? `${activeTitle} • GPS connecting`
+                    : `${activeTitle}${
                         liveEtaMinutes > 0
                           ? ` • ${liveEtaMinutes} min`
                           : ""
@@ -3108,17 +3140,10 @@ function CustomerDashboard({
                     : booking.dropoff
                 }
                 pickupCoordinates={
-                  activeRide?.pickup?.coordinates ||
-                  activeRide?.pickupCoordinates ||
-                  mapData?.pickup ||
-                  null
+                  activeRide ? activeRide?.pickup?.coordinates || activeRide?.pickupCoordinates || null : mapData?.pickup || null
                 }
                 dropCoordinates={
-                  activeRide?.dropoff?.coordinates ||
-                  activeRide?.drop?.coordinates ||
-                  activeRide?.dropCoordinates ||
-                  mapData?.drop ||
-                  null
+                  activeRide ? activeRide?.dropoff?.coordinates || activeRide?.drop?.coordinates || activeRide?.dropCoordinates || null : mapData?.drop || null
                 }
                 driverLocation={driverLocation}
                 readOnly={Boolean(activeRide)}
@@ -3192,12 +3217,12 @@ function CustomerDashboard({
                     className={rideTab === tab ? "active" : ""}
                     onClick={() => setRideTab(tab)}
                   >
-                    {tab[0].toUpperCase() + tab.slice(1)}
+                    {tab==="scheduled"?"Upcoming Scheduled":tab[0].toUpperCase()+tab.slice(1)}
                   </button>
                 ))}
               </nav>
             </div>
-            <button onClick={loadBookings}>↻ Refresh</button>
+            <div className="hrgV117RidesActions"><button type="button" onClick={()=>{setBooking(current=>({...current,bookingMode:"schedule",travelDate:"",customerPhone:current.customerPhone||user?.phone||""}));setBookOpen(true);}}>Book Scheduled Ride</button><button onClick={loadBookings}>↻ Refresh</button></div>
           </header>
 
           <div className="cvRideList">
@@ -3233,10 +3258,7 @@ function CustomerDashboard({
                   <div>
                     <small>Date & Time</small>
                     <strong>
-                      {dateOf(ride).toLocaleString("en-IN", {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      })}
+                      {isUpcomingScheduled(ride,workflowNow)?scheduleLabel(ride):dateOf(ride).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",dateStyle:"medium",timeStyle:"short"})}
                     </strong>
                   </div>
 
@@ -3259,8 +3281,9 @@ function CustomerDashboard({
                   </div>
 
                   <span className={`cvRideStatus ${ride.status}`}>
-                    {statusText(ride.status)}
+                    {cashReported(ride)?"Cash reported · receipt pending":directPending(ride)?"Online · receipt pending":statusText(ride.status)}
                   </span>
+                  {isUpcomingScheduled(ride,workflowNow)&&<div className="hrgV117ScheduleNotice"><strong>{scheduleLabel(ride)}</strong><small>{scheduleReminderLabel(ride,workflowNow)}</small><button type="button" onClick={async()=>{if(!window.confirm("Cancel this scheduled ride?"))return;try{await api.patch(`/rides/${idOf(ride)}/cancel`,{reason:"Customer cancelled scheduled ride",cancellationCharge:0});await loadBookings?.()}catch(e){window.alert(e?.response?.data?.message||e.message)}}}>Cancel scheduled ride</button></div>}
 
                   {/* Pay button in ride list */}
                   {canCustomerPayRide(ride, paidBookingIds) && (
@@ -3277,7 +3300,7 @@ function CustomerDashboard({
                         }}
                         onClick={() => openPaymentForRide(ride)}
                       >
-                        💳 Pay ₹{money(lockedFareOf(ride))}
+                        {directPending(ride)||cashReported(ride)?"View payment status":`Pay ₹${money(lockedFareOf(ride))}`}
                       </button>
                     )}
 
@@ -3296,6 +3319,7 @@ function CustomerDashboard({
           </>
         )}
       </main>
+
 
       <CustomerBookRide
         open={bookOpen}
@@ -3320,6 +3344,27 @@ function CustomerDashboard({
             <button className="cvProfileClose" onClick={() => setProfileOpen(false)}>
               ×
             </button>
+
+            <div className="cvMobileProfileHeader">
+              <small>PROFILE</small>
+              <h2>HimRideG Account</h2>
+            </div>
+            <div className="cvMobileProfileMenu">
+              <button type="button" onClick={() => { setProfileOpen(false); openWalletPage(); }}><span>▣</span><div><strong>Wallet & Payments</strong><small>Wallet, UPI, cash, QR and passbook</small></div><b>›</b></button>
+              <button type="button" onClick={() => { setProfileOpen(false); scrollToRides("active"); }}><span>↺</span><div><strong>My Rides</strong><small>Active and previous ride history</small></div><b>›</b></button>
+              <button type="button" onClick={() => { setProfileOpen(false); setCustomerPage("safety"); window.scrollTo({top:0,behavior:"smooth"}); }}><span>◇</span><div><strong>Safety</strong><small>Trusted contacts, SOS and live trip safety</small></div><b>›</b></button>
+              <button type="button" onClick={() => window.alert("Support: HimRideG team se contact karein")}><span>?</span><div><strong>Help</strong><small>Support, FAQs and emergency help</small></div><b>›</b></button>
+              <button type="button" onClick={() => window.alert("Refer & Earn feature live service ke saath enable hoga.")}><span>↗</span><div><strong>Refer and Earn</strong><small>Invite friends to HimRideG</small></div><b>›</b></button>
+              <button type="button" onClick={() => window.alert("My Rewards coming soon.")}><span>★</span><div><strong>My Rewards</strong><small>Offers and ride rewards</small></div><b>›</b></button>
+              <button type="button" onClick={() => window.alert("Ride Pass coming soon.")}><span>▤</span><div><strong>Ride Pass</strong><small>Future ride passes and benefits</small></div><b>›</b></button>
+              <button type="button" onClick={() => window.alert("HimRideG Coins coming soon.")}><span>◉</span><div><strong>HimRideG Coins</strong><small>Coins and reward balance</small></div><b>›</b></button>
+              <button type="button" onClick={() => { setProfileOpen(false); scrollToRides("active"); }}><span>🔔</span><div><strong>Notifications</strong><small>Ride, fare and payment updates</small></div><b>›</b></button>
+              <button type="button" onClick={() => window.alert("Claims feature coming soon.")}><span>✓</span><div><strong>Claims</strong><small>Ride and payment claim support</small></div><b>›</b></button>
+              <button type="button" onClick={() => { document.querySelector(".cvProfilePanel form")?.scrollIntoView({ behavior: "smooth", block: "start" }); }}><span>⚙</span><div><strong>Account Settings</strong><small>Name, mobile, email and profile photo</small></div><b>›</b></button>
+            </div>
+
+            {/* V90_CUSTOMER_LANGUAGE_CARD — language in Profile, like app Settings */}
+            <WebLanguagePicker variant="card" language={v90Language.language} setLanguage={v90Language.setLanguage} />
 
             <div className="cvProfilePhotoWrap">
               <span className="cvProfilePhoto">
@@ -3395,6 +3440,37 @@ function CustomerDashboard({
                 />
               </label>
 
+              {/* V90_CUSTOMER_PROFILE_FIELDS — Gender buttons + Date of Birth calendar */}
+              <div className="v90GenderField">
+                <span>Gender</span>
+                <div className="v90GenderOptions" role="radiogroup">
+                  {[["male", "Male"], ["female", "Female"], ["other", "Other"]].map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={profile.gender === value}
+                      className={profile.gender === value ? "isSelected" : ""}
+                      onClick={() => setProfile({ ...profile, gender: value })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label>
+                Date of Birth
+                <input
+                  type="date"
+                  className="v90DobInput"
+                  max={new Date().toISOString().slice(0, 10)}
+                  min="1920-01-01"
+                  value={profile.dateOfBirth}
+                  onChange={(e) => setProfile({ ...profile, dateOfBirth: e.target.value })}
+                />
+              </label>
+
               {profileMessage && (
                 <p className="cvProfileMessage">{profileMessage}</p>
               )}
@@ -3416,6 +3492,69 @@ function CustomerDashboard({
               </button>
             </form>
 
+            {/* V89_APP_LEGAL_WEB_PAGES */}
+            <section
+              aria-label="Legal and support"
+              style={{
+                marginTop: 18,
+                paddingTop: 16,
+                borderTop: "1px solid rgba(255,255,255,.10)"
+              }}
+            >
+              <div style={{ marginBottom: 10 }}>
+                <strong style={{ display: "block", fontSize: 15 }}>Legal & Support</strong>
+                <small style={{ color: "#9aa3ad" }}>Live pages from himrideg.com</small>
+              </div>
+
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 9
+                }}
+              >
+                {[
+                  ["Terms & Conditions", "https://www.himrideg.com/terms"],
+                  ["Privacy Policy", "https://www.himrideg.com/privacy"],
+                  ["Cancellation & Refund", "https://www.himrideg.com/refund-cancellation"],
+                  ["Safety", "https://www.himrideg.com/safety"],
+                  ["Help & Support", "https://www.himrideg.com/help"],
+                  ["Contact Us", "https://www.himrideg.com/contact"],
+                  ["Business", "https://www.himrideg.com/business"]
+                ].map(([label, url]) => (
+                  <button
+                    key={url}
+                    type="button"
+                    onClick={() => window.location.assign(url)}
+                    style={{
+                      minHeight: 44,
+                      borderRadius: 11,
+                      border: "1px solid rgba(255,255,255,.12)",
+                      background: "rgba(255,255,255,.05)",
+                      color: "inherit",
+                      padding: "9px 10px",
+                      textAlign: "left",
+                      cursor: "pointer",
+                      fontWeight: 650
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <small
+                style={{
+                  display: "block",
+                  marginTop: 10,
+                  color: "#8d96a0",
+                  lineHeight: 1.45
+                }}
+              >
+                In pages ka content website se live load hota hai, isliye website update hote hi yahan bhi latest content dikhega.
+              </small>
+            </section>
+
             {/* ADD-ONLY V92: account delete request */}
             <AccountDeletionSection />
           </aside>
@@ -3428,50 +3567,45 @@ function CustomerDashboard({
         Desktop/tablet top navigation 1250px se neeche hidden hoti hai, isliye
         yeh dedicated mobile navigation uska functional replacement hai.
       */}
-      <nav className="cvMobileBottomNav" aria-label="Customer mobile navigation">
+      <nav className="cvMobileBottomNav cvMobileBottomNavAppParity" aria-label="Customer mobile navigation">
         <button
           type="button"
-          className={customerPage === "dashboard" ? "active" : ""}
+          className={customerPage === "dashboard" && !profileOpen ? "active" : ""}
           onClick={openDashboardPage}
-          aria-label="Dashboard"
+          aria-label="Ride"
         >
           <MobileNavIcon type="home" />
-          <span>Home</span>
+          <span>Ride</span>
         </button>
 
         <button
           type="button"
-          onClick={() => scrollToRides("active")}
+          className={customerPage === "rides" && !profileOpen ? "active" : ""}
+          onClick={() => scrollToRides(activeRides.length ? "active" : "completed")}
           aria-label="My Rides"
         >
           <MobileNavIcon type="rides" />
           <span>My Rides</span>
+          {activeRides.length > 0 ? <b className="cvMobileNavBadge">{activeRides.length > 9 ? "9+" : activeRides.length}</b> : null}
         </button>
 
         <button
           type="button"
-          className="cvMobileBookButton"
-          onClick={openBookingsFromNav}
-          aria-label="Book new ride"
+          className={customerPage === "safety" && !profileOpen ? "active" : ""}
+          onClick={() => {
+            setProfileOpen(false);
+            setCustomerPage("safety");
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          aria-label="Safety"
         >
-          <span className="cvMobileBookIcon">
-            <MobileNavIcon type="book" />
-          </span>
-          <span>Book</span>
+          <MobileNavIcon type="safety" />
+          <span>Safety</span>
         </button>
 
         <button
           type="button"
-          className={customerPage === "wallet" ? "active" : ""}
-          onClick={openWalletPage}
-          aria-label="Wallet"
-        >
-          <MobileNavIcon type="wallet" />
-          <span>Wallet</span>
-        </button>
-
-        <button
-          type="button"
+          className={profileOpen ? "active" : ""}
           onClick={() => setProfileOpen(true)}
           aria-label="Profile"
         >
@@ -3481,7 +3615,7 @@ function CustomerDashboard({
       </nav>
 
       {/* Payment Modal */}
-      {rideOtpPopup && (
+      {otpAvailable && !otpDismissed && (
         <div
           role="dialog"
           aria-modal="true"
@@ -3529,46 +3663,18 @@ function CustomerDashboard({
               {rideOtpPopup.otp}
             </div>
             <small style={{ display: "block", marginTop: 12, color: "#9aa3ad" }}>
-              OTP verify hote hi ye popup automatically close ho jayega.
+              OTP closes automatically after verification.
             </small>
+            <button type="button" onClick={()=>setOtpDismissed(true)} className="hrgV117OtpClose">Close · reopen from active ride</button>
           </div>
         </div>
       )}
 
       {showPaymentModal && paymentBooking && (
-        <PaymentModal
-          booking={paymentBooking}
-          onSuccess={handlePaymentSuccess}
-          onBookingUpdate={handlePaymentBookingUpdate}
-          onPayLater={async () => {
-            // ADD-ONLY V91: customer independent — driver par depend nahi
-            const bid = idOf(paymentBooking);
-            if (!bid) return;
-            payLaterIdsRef.current.add(bid);
-            setLocalBookings((previous) =>
-              previous.map((ride) =>
-                idOf(ride) === bid
-                  ? { ...ride, customerPayLaterAt: new Date().toISOString() }
-                  : ride
-              )
-            );
-            setShowPaymentModal(false);
-            setPaymentBooking(null);
-            try {
-              await api.post("/payments/customer-pay-later", { bookingId: bid });
-            } catch {}
-          }}
-          onClose={() => {
-            // ADD-ONLY V91: pay-later chuni ride ka popup band ho sakta hai
-            if (payLaterIdsRef.current.has(idOf(paymentBooking))) {
-              setShowPaymentModal(false);
-              setPaymentBooking(null);
-              return;
-            }
-            if (canCustomerPayRide(paymentBooking, paidBookingIds)) return;
-            setShowPaymentModal(false);
-            setPaymentBooking(null);
-          }}
+        <RideSettlementModal booking={paymentBooking} onBookingUpdate={handlePaymentBookingUpdate}
+          onReleased={(bid,message)=>{releasedRideIdsRef.current.add(bid);payLaterIdsRef.current.add(bid);setWorkflowNotice(message);setShowPaymentModal(false);setPaymentBooking(null);setCustomerPage("dashboard");loadBookings?.();}}
+          onClose={()=>{payLaterIdsRef.current.add(idOf(paymentBooking));setShowPaymentModal(false);setPaymentBooking(null);}}
+          onPayLater={async()=>{const bid=idOf(paymentBooking);if(!bid)return;try{const {data}=await api.post("/payments/customer-pay-later",{bookingId:bid});if(!data?.success)throw new Error(data?.message||"Pay later not saved");releasedRideIdsRef.current.add(bid);payLaterIdsRef.current.add(bid);setLocalBookings(previous=>previous.map(ride=>idOf(ride)===bid?{...ride,...data.data?.booking,customerPayLaterAt:data.data?.customerPayLaterAt||new Date().toISOString()}:ride));setShowPaymentModal(false);setPaymentBooking(null);loadBookings?.();}catch(e){window.alert(e?.response?.data?.message||e.message)}}}
         />
       )}
 

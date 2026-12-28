@@ -19,7 +19,9 @@ const {
 const {
   getDirectDriverPaymentDetails,
   claimDirectDriverPayment,
+  requestDirectDriverPayment,
   confirmDirectDriverPayment,
+  confirmDirectDriverCash,
   getDirectPaymentHistory
 } = require("../controllers/directDriverPaymentController");
 
@@ -77,8 +79,12 @@ router.post("/create-order", createPaymentOrder);
 router.post("/verify", verifyPayment);
 
 /* ADD-ONLY: fare-lock payment plan compatibility */
-router.post("/select-plan", selectPaymentPlan);
-router.post("/select-method", selectPaymentMethod);
+router.post("/select-plan", (req,res)=>res.status(409).json({success:false,code:"DIRECT_DRIVER_PAYMENT_REQUIRED",message:"Choose payment after ride completion. Advance payment is disabled."}));
+router.post("/select-method", (req,res)=>{
+ if(req.body?.method==="cash")return selectCashPayment(req,res);
+ if(req.body?.method==="online")return requestDirectDriverPayment({...req,params:{...req.params,bookingId:req.body.bookingId}},res);
+ return res.status(400).json({success:false,code:"PAYMENT_METHOD_REQUIRED",message:"Choose cash or online."});
+});
 
 /* Payment failure audit */
 router.post("/failed", markPaymentFailed);
@@ -133,8 +139,10 @@ router.post("/customer-report-not-paid", v113DriverPaymentConfirm.customerReport
 */
 router.get("/direct-driver/history", getDirectPaymentHistory);
 router.get("/:bookingId/direct-driver", getDirectDriverPaymentDetails);
+router.post("/:bookingId/direct-driver/intent", requestDirectDriverPayment);
 router.post("/:bookingId/direct-driver/claim", claimDirectDriverPayment);
 router.post("/:bookingId/direct-driver/confirm", confirmDirectDriverPayment);
+router.post("/:bookingId/direct-driver/confirm-cash", confirmDirectDriverCash);
 
 /* Legacy web/app compatibility: online verification is already authoritative. */
 router.post("/receive-confirm", confirmOnlinePaymentReceipt);

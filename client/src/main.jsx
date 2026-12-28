@@ -7,6 +7,7 @@ import PublicInfoPage, {
 } from "./pages/PublicInfoPage";
 import "./styles.css";
 import "./pages/PublicInfoPageLanguage.css";
+import AppLanguageProvider from "./i18n/AppLanguageProvider";
 // ADD-ONLY V91: visibility + profile styles (loads last)
 import "./v91-visibility.css";
 // V98 ADD-ONLY: driver app -> website documents upload (one-time login + back-to-app)
@@ -29,7 +30,8 @@ const RootScreen = isPublicInfoPath(window.location.pathname)
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
-    <React.Suspense
+    <AppLanguageProvider>
+      <React.Suspense
       fallback={
         <div className="hrgRouteLoading">
           <span>HimRideG</span>
@@ -37,7 +39,8 @@ ReactDOM.createRoot(document.getElementById("root")).render(
         </div>
       }
     >
-      <RootScreen />
-    </React.Suspense>
+        <RootScreen />
+      </React.Suspense>
+    </AppLanguageProvider>
   </React.StrictMode>
 );

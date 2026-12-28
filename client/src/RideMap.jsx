@@ -1272,7 +1272,7 @@ function CustomerRideMap({
 
   const effectiveDriver = useMemo(() => {
     return normalizeCustomerPosition(driverLocation);
-  }, [driverLocation]);
+  }, [driverLocation?.latitude, driverLocation?.longitude]);
 
   /*
   |------------------------------------------------------------------------
@@ -1285,7 +1285,7 @@ function CustomerRideMap({
   const rideStatus = String(ride?.status || "").toLowerCase();
 
   const driverToPickupStatuses = [
-    "accepted",
+    "driver_assigned", "accepted",
     "fare_offered",
     "negotiating",
     "fare_accepted",
@@ -1387,6 +1387,20 @@ function CustomerRideMap({
   };
 
   useEffect(() => {
+    // When the driver fix disappears or the phase changes, don't label the
+    // previous (different leg's) ETA as current. Keep same-leg updates smooth.
+    setRoutePositions([]);
+    setRouteInfo({ distanceKm: 0, durationMinutes: 0, provider: "" });
+    if (typeof onLocationChange === "function") {
+      onLocationChange((current) => ({
+        ...(current && typeof current === "object" ? current : {}),
+        distance: 0, duration: 0, routeCoordinates: [],
+        routeMode, driverLocationAvailable: Boolean(effectiveDriver),
+      }));
+    }
+  }, [routeMode, routeEnd?.[0], routeEnd?.[1]]);
+
+  useEffect(() => {
     if (!routeStart || !routeEnd) {
       setRoutePositions([]);
       setRouteInfo({
@@ -1427,6 +1441,7 @@ function CustomerRideMap({
           routeEnd,
           controller.signal
         );
+        if (controller.signal.aborted) return;
 
         const positions = Array.isArray(result?.positions)
           ? result.positions.filter(
@@ -1458,6 +1473,8 @@ function CustomerRideMap({
             duration: Number(nextInfo.durationMinutes.toFixed(1)),
             routeCoordinates: positions,
             routeProvider: nextInfo.provider,
+            routeMode,
+            driverLocationAvailable: Boolean(effectiveDriver),
           }));
         }
       } catch (error) {
@@ -1658,7 +1675,7 @@ function CustomerRideMap({
         <MapContainer
           center={center}
           zoom={13}
-          scrollWheelZoom
+          scrollWheelZoom={!readOnly}
           doubleClickZoom
           touchZoom
           dragging
@@ -1740,7 +1757,7 @@ function CustomerRideMap({
 
           {/* V104: Google-style live car */}
           {effectiveDriver && (
-            <V104LiveCar follow position={effectiveDriver} label="Driver Live" />
+            <V104LiveCar position={effectiveDriver} heading={driverLocation?.heading} speed={driverLocation?.speed} accuracy={driverLocation?.accuracy} label="Driver live" />
           )}
 
           {/* V114: gaadi ka naam, gaadi number (Go to Pickup ke baad), driver ka naam */}
@@ -1748,20 +1765,19 @@ function CustomerRideMap({
             <V114CarLabel position={effectiveDriver} lines={v114CarLabelLines(ride)} />
           )}
 
-          {/* V113: navigation mode for the customer (driver car up, map rotates) */}
+          {/* North-up automatic live driver follow. */}
           <V113NavMap
             active={Boolean(
               effectiveDriver &&
                 (routeMode === "driver_to_pickup" || routeMode === "driver_to_drop")
             )}
+            overviewPositions={[...routePositions, effectivePickup, effectiveDrop].filter(Boolean)}
             etaTitle={
               Number(routeInfo?.durationMinutes || 0) > 0
                 ? routeMode === "driver_to_drop"
-                  ? `Drop tak ${Math.max(1, Math.round(Number(routeInfo.durationMinutes)))} min`
-                  : `Driver ${Math.max(1, Math.round(Number(routeInfo.durationMinutes)))} min door`
-                : routeMode === "driver_to_drop"
-                ? "Drop ki taraf"
-                : "Driver aa raha hai"
+                  ? `Destination · ${Math.max(1, Math.round(Number(routeInfo.durationMinutes)))} min`
+                  : `Driver · ${Math.max(1, Math.round(Number(routeInfo.durationMinutes)))} min away`
+                : "Calculating live ETA…"
             }
             etaSub={
               Number(routeInfo?.distanceKm || 0) > 0

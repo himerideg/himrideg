@@ -149,7 +149,7 @@ async function releaseDriverFromUnpaidRide({ bookingId, actor = "driver", actorI
   }
 
   const booking = await Booking.findById(bookingId).select(
-    "_id status paymentStatus driver customer cashReportedAt driverReleasedUnpaidAt completedAt"
+    "_id status paymentStatus driver customer cashReportedAt driverReleasedUnpaidAt completedAt onlinePaymentRequestedAt payment"
   );
 
   if (!booking) {
@@ -180,9 +180,11 @@ async function releaseDriverFromUnpaidRide({ bookingId, actor = "driver", actorI
     return { booking, alreadyPaid: true, released: true };
   }
 
+  if (booking.onlinePaymentRequestedAt && booking.paymentStatus !== "paid") throw new DriverReleaseError("Confirm the direct online receipt first.",409,"ONLINE_PAYMENT_PENDING");
+
   if (!booking.driverReleasedUnpaidAt) {
-    await Booking.updateOne(
-      { _id: booking._id, driverReleasedUnpaidAt: null, paymentStatus: { $ne: "paid" } },
+    const changed=await Booking.updateOne(
+      { _id: booking._id, driverReleasedUnpaidAt: null, onlinePaymentRequestedAt: null, paymentStatus: { $ne: "paid" } },
       {
         $set: {
           driverReleasedUnpaidAt: new Date(),
@@ -191,6 +193,7 @@ async function releaseDriverFromUnpaidRide({ bookingId, actor = "driver", actorI
         }
       }
     );
+    if(!changed.modifiedCount){const fresh=await Booking.findById(booking._id);if(fresh?.onlinePaymentRequestedAt && fresh.paymentStatus!=="paid")throw new DriverReleaseError("Confirm the direct online receipt first.",409,"ONLINE_PAYMENT_PENDING");}
   }
 
   const released = await freeDriverSeat(driverId, booking._id);
@@ -211,6 +214,7 @@ async function sweepStuckUnpaidDrivers() {
     paymentStatus: { $ne: "paid" },
     driverReleasedUnpaidAt: null,
     rideReleased: { $ne: true },
+    onlinePaymentRequestedAt: null,
     driver: { $ne: null },
     $or: [
       { completedAt: { $lte: cutoff } },

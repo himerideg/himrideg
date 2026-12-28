@@ -1,3 +1,4 @@
+/* V117_RIDE_WORKFLOW */
 import React, {
   useCallback,
   useEffect,
@@ -481,7 +482,7 @@ function App() {
 
   useEffect(() => {
     const handleUnauthorized =
-      () => {
+      (event) => {
         let expiredRole = "customer";
 
         try {
@@ -493,6 +494,7 @@ function App() {
           expiredRole = "customer";
         }
 
+        expiredRole = event?.detail?.role || expiredRole;
         clearLoginData();
 
         if (
@@ -934,7 +936,7 @@ function App() {
 
       if (
         (pendingBooking.bookingMode === "schedule" || pendingBooking.scheduledAt) &&
-        new Date(travelDate).getTime() < Date.now() - 5 * 60 * 1000
+        new Date(travelDate).getTime() <= Date.now()
       ) {
         notify("Saved scheduled booking ka time expire ho gaya hai. Naya time select karo");
         return;
@@ -1051,7 +1053,7 @@ function App() {
 
           travelDate:
             bookingPayload.bookingMode === "schedule"
-              ? travelDate.slice(0, 16)
+              ? travelDate
               : "",
 
           riderFor:
@@ -1416,7 +1418,14 @@ function App() {
                 listEndpoint
               ),
               api.get(
-                activeEndpoint
+                activeEndpoint,
+                {
+                  params: {
+                    /* V74_ACTIVE_RIDE_FRESH_SYNC */
+                    _activeSync:
+                      Date.now()
+                  }
+                }
               )
             ]);
 
@@ -2806,7 +2815,7 @@ function App() {
       if (
         Number.isNaN(selectedTravelDate.getTime()) ||
         (booking.bookingMode === "schedule" &&
-          selectedTravelDate.getTime() < Date.now() - 5 * 60 * 1000)
+          selectedTravelDate.getTime() <= Date.now())
       ) {
         notify("Valid future schedule date/time select karo");
         return null;

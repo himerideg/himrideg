@@ -118,7 +118,7 @@ function commissionBreakdown(fare, bookingOrDistance) {
   const distanceKm = booking ? distanceKmOf(booking) : Math.max(0, Number(bookingOrDistance) || 0);
   const grossFare = roundMoney(fare);
   const snapshot = (booking?.commissionPolicyLockedAt || booking?.fareAcceptedAt) &&
-    Number(booking?.finalFare ?? booking?.fare?.finalFare) === grossFare &&
+    Number(Number(booking?.finalFare) > 0 ? booking.finalFare : booking?.fare?.finalFare) === grossFare &&
     Number.isFinite(Number(booking?.platformCommissionAmount));
   const rate = active()
     ? rateForDistance(distanceKm)

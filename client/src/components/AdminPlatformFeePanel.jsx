@@ -185,6 +185,12 @@ export default function AdminPlatformFeePanel() {
         </button>
       </header>
 
+      <aside className="pfMuted" aria-label="Platform fee collection destination">
+        <strong>Collection gateway: Razorpay (platform fee only)</strong>
+        <p>Driver ride fares are collected directly by the assigned driver. Platform-fee settlement goes to the verified account configured in the Razorpay dashboard. No bank or UPI account is displayed or changed here.</p>
+        <a href="https://dashboard.razorpay.com/" target="_blank" rel="noopener noreferrer">Open Razorpay settlement settings</a>
+      </aside>
+
       {/* -------- OFF: sirf free period -------- */}
       {!active && !editing ? (
         <div className="pfOff">

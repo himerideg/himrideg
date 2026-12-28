@@ -1,5 +1,7 @@
 const Booking = require("../models/Booking");
 const User = require("../models/User");
+const {bookingVehicleQueryForDriver}=require("../utils/vehicleDispatch");
+const {notExpired,reserveFilter}=require("../utils/rideLifecyclePolicy");
 
 const AVAILABLE_RIDE_STATUSES = [
   "pending",
@@ -242,7 +244,7 @@ async function enhanceDriverFeed(
       _id: driverId,
       role: "driver"
     }).select(
-      "isOnline isAvailable currentRide currentLocation"
+      "isOnline isAvailable currentRide currentLocation driverProfile.vehicle.vehicleType"
     );
 
   if (
@@ -254,6 +256,7 @@ async function enhanceDriverFeed(
     return payload;
   }
 
+  if(await Booking.exists(reserveFilter(driver._id)))return payload;
   const driverCoordinates =
     getDriverCoordinates(driver);
 
@@ -266,6 +269,8 @@ async function enhanceDriverFeed(
   const staleCandidates =
     await Booking.find({
       driver: null,
+      $and:[notExpired(now)],
+      ...bookingVehicleQueryForDriver(driver.driverProfile?.vehicle?.vehicleType),
       status: {
         $in: AVAILABLE_RIDE_STATUSES
       },

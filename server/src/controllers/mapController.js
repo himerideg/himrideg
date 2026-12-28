@@ -1149,7 +1149,7 @@ function v105DecodePolyline(encoded) {
   return points;
 }
 
-async function v105GoogleRoute(fromLat, fromLon, toLat, toLon) {
+async function v105GoogleRoute(fromLat, fromLon, toLat, toLon, alternatives=false) {
   if (!v103GoogleEnabled()) return null;
 
   const data = await v103GoogleRequest(
@@ -1161,6 +1161,7 @@ async function v105GoogleRoute(fromLat, fromLon, toLat, toLon) {
         origin: { location: { latLng: { latitude: fromLat, longitude: fromLon } } },
         destination: { location: { latLng: { latitude: toLat, longitude: toLon } } },
         travelMode: "DRIVE",
+        ...(alternatives?{computeAlternativeRoutes:true}:{}),
         routingPreference: "TRAFFIC_AWARE",
         languageCode: "en-IN",
         regionCode: "IN",
@@ -1169,21 +1170,14 @@ async function v105GoogleRoute(fromLat, fromLon, toLat, toLon) {
     }
   );
 
-  const route = data?.routes?.[0];
-  const distanceMeters = Number(route?.distanceMeters);
-  if (!route || !Number.isFinite(distanceMeters) || distanceMeters <= 0) return null;
-
-  const seconds = Number(String(route.duration || "0").replace(/s$/, ""));
-  const coordinates = v105DecodePolyline(route?.polyline?.encodedPolyline).filter(
-    ([latitude, longitude]) => Number.isFinite(latitude) && Number.isFinite(longitude)
-  );
-
-  return {
-    coordinates,
-    distanceKm: distanceMeters / 1000,
-    durationMinutes: Number.isFinite(seconds) ? seconds / 60 : 0,
-    provider: "google"
-  };
+  const routes=(data?.routes||[]).map((route,index)=>{
+    const distanceMeters=Number(route?.distanceMeters),seconds=Number(String(route?.duration||"0").replace(/s$/,""));
+    if(!Number.isFinite(distanceMeters)||distanceMeters<=0)return null;
+    const coordinates=v105DecodePolyline(route?.polyline?.encodedPolyline).filter(([lat,lon])=>Number.isFinite(lat)&&Number.isFinite(lon));
+    if(coordinates.length<2)return null;
+    return {id:String(index),coordinates,distanceKm:distanceMeters/1000,durationMinutes:Number.isFinite(seconds)?seconds/60:0,provider:"google"};
+  }).filter(Boolean);
+  return routes.length?{...routes[0],...(alternatives?{alternatives:routes.slice(1)}:{})}:null;
 }
 
 exports.reverse = async (req, res, next) => {
@@ -1249,7 +1243,8 @@ exports.reverse = async (req, res, next) => {
             longitude,
             confidence: 0
           },
-        provider: "geoapify"
+        provider: "geoapify",
+        ...(alternatives?{alternatives:[]}:{} )
       }
     };
 
@@ -1280,7 +1275,8 @@ exports.route = async (req, res, next) => {
       });
     }
 
-    const cacheKey = `rt:${fromLat.toFixed(5)}:${fromLon.toFixed(5)}:${toLat.toFixed(5)}:${toLon.toFixed(5)}`;
+    const alternatives = req.query.alternatives==="1" || req.query.alternatives==="true";
+    const cacheKey = `rt:${fromLat.toFixed(5)}:${fromLon.toFixed(5)}:${toLat.toFixed(5)}:${toLon.toFixed(5)}:${alternatives?"alt":"single"}`;
     const hit = await cachedAcrossInstances(
       cacheKey,
       ROUTE_TTL_MS
@@ -1289,10 +1285,10 @@ exports.route = async (req, res, next) => {
 
     /* V105: Google road route first (same km/time as Google Maps) */
     try {
-      const googleCacheKey = `rtg:${fromLat.toFixed(5)}:${fromLon.toFixed(5)}:${toLat.toFixed(5)}:${toLon.toFixed(5)}`;
+      const googleCacheKey = `rtg:${fromLat.toFixed(5)}:${fromLon.toFixed(5)}:${toLat.toFixed(5)}:${toLon.toFixed(5)}:${alternatives?"alt":"single"}`;
       const googleHit = await cachedAcrossInstances(googleCacheKey, V105_ROUTE_TTL_MS);
       if (googleHit) return res.status(200).json(googleHit);
-      const googleRoute = await v105GoogleRoute(fromLat, fromLon, toLat, toLon);
+      const googleRoute = await v105GoogleRoute(fromLat, fromLon, toLat, toLon, alternatives);
       if (googleRoute) {
         return res.status(200).json(
           await saveCacheAcrossInstances(

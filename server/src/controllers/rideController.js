@@ -115,6 +115,7 @@ async function createRide(
       dropCoordinates,
       travelDate,
       bookingMode,
+      tripType,
       riderFor,
       // Added: "For Someone" rider details
       riderName,
@@ -147,6 +148,7 @@ async function createRide(
         bookingMode:
           bookingMode || "now",
 
+        tripType,
         riderFor:
           riderFor || "self",
 
@@ -254,7 +256,8 @@ async function getMyRides(
           req.query.limit || 20,
 
         status:
-          req.query.status || null
+          req.query.status || null,
+        upcoming: String(req.query.upcoming)==="true"
       });
 
     return sendSuccess(res, {

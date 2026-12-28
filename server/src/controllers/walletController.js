@@ -56,6 +56,8 @@ async function serializeMethod(method) {
       : "",
     isPrimary: Boolean(method.isPrimary),
     verified: Boolean(method.verified),
+    qrReviewStatus:method.qrReviewStatus || null,
+    qrUploadedAt:method.qrUploadedAt || null,
     secureStorage: Number(method.secretVersion || 0) >= 1,
     createdAt: method.createdAt,
     updatedAt: method.updatedAt
@@ -374,6 +376,8 @@ exports.deletePayoutMethod = async (req, res) => {
 
     if (!method) throw new Error("Payment method nahi mila");
 
+    const pending=await require("../models/DirectDriverPayment").exists({payoutMethod:method._id,status:{$in:["awaiting_driver_receipt","claimed"]}});
+    if(pending)return res.status(409).json({success:false,code:"UPI_PAYMENT_PENDING",message:"Receive or reconcile pending ride payments before removing this UPI destination."});
     const wasPrimary = Boolean(method.isPrimary);
 
     await Promise.all([

@@ -4,6 +4,8 @@ const crypto = require("crypto");
 
 const Booking = require("../models/Booking");
 const User = require("../models/User");
+const lifecycle=require("../utils/rideLifecyclePolicy");
+const {withActorLock}=require("./actorRideLock");
 const { sendPushToUser } = require("./pushNotificationService");
 
 // Phase 2: high-volume ride notifications Redis queue par ja sakti hain.
@@ -677,7 +679,7 @@ async function getBookingOrThrow(
           "phone",
           "profileImage",
           "role",
-          "driverProfile",
+          "driverProfile.vehicle driverProfile.legalName driverProfile.isApproved driverProfile.approvalStatus driverProfile.rating driverProfile.ratingCount driverProfile.completedRides",
           "currentLocation",
           "isOnline",
           "isAvailable"
@@ -823,7 +825,7 @@ async function markDriverBusy(
 |--------------------------------------------------------------------------
 */
 
-async function createRide({
+async function createRideUnlocked({
   customerId,
   pickup,
   dropoff,
@@ -831,6 +833,7 @@ async function createRide({
   dropCoordinates = null,
   travelDate = null,
   bookingMode = "now",
+  tripType = "one_way",
   riderFor = "self",
   riderName = "",
   riderPhone = "",
@@ -867,23 +870,12 @@ async function createRide({
     );
   }
 
-  const activeRide =
-    await Booking.findOne({
-      customer: customerObjectId,
-
-      status: {
-        $in: ACTIVE_RIDE_STATUSES
-      }
-    }).select(
-      "_id bookingNumber status"
-    );
-
-  if (activeRide) {
-    throw new RideServiceError(
-      "You already have an active ride",
-      409,
-      "ACTIVE_RIDE_EXISTS"
-    );
+  const requestedSchedule=String(bookingMode).toLowerCase()==="schedule";
+  // Future reservations must not prevent a Ride Now, and bookings released
+  // by customer cash/UPI reporting are not physical active rides.
+  if(!requestedSchedule) {
+    const activeRide=await Booking.findOne(lifecycle.activeForCustomer(customerObjectId)).select("_id");
+    if(activeRide) throw new RideServiceError("You already have an active ride",409,"ACTIVE_RIDE_EXISTS");
   }
 
   const normalizedPickup =
@@ -951,7 +943,7 @@ async function createRide({
     );
   }
 
-  if (normalizedBookingMode === "schedule" && date.getTime() < Date.now() - 5 * 60 * 1000) {
+  if (normalizedBookingMode === "schedule" && !lifecycle.scheduleValid(date)) {
     throw new RideServiceError(
       "Scheduled ride date must be in the future",
       400,
@@ -1150,6 +1142,7 @@ async function createRide({
 
       bookingMode:
         normalizedBookingMode,
+      tripType: tripType === "round_trip" ? "round_trip" : "one_way",
 
       riderFor:
         normalizedRiderFor,
@@ -1206,11 +1199,7 @@ async function createRide({
 
       note: text(note),
 
-      expiresAt:
-        addMinutes(
-          new Date(),
-          DEFAULT_RIDE_EXPIRY_MINUTES
-        )
+      expiresAt: lifecycle.expireAt(normalizedBookingMode,date)
     });
 
   let dispatchResult = null;
@@ -1243,6 +1232,10 @@ async function createRide({
   };
 }
 
+async function createRide(input) {
+  return withActorLock("customer:"+String(input.customerId),()=>createRideUnlocked(input));
+}
+
 /*
 |--------------------------------------------------------------------------
 | Ride History
@@ -1254,7 +1247,8 @@ async function getMyRides({
   role,
   page = 1,
   limit = 20,
-  status = null
+  status = null,
+  upcoming = false
 }) {
   const userObjectId =
     objectId(
@@ -1296,6 +1290,7 @@ async function getMyRides({
   if (status) {
     filter.status = status;
   }
+  if(upcoming) Object.assign(filter,{bookingMode:"schedule",scheduleActivatedAt:null,status:{$in:lifecycle.BEFORE_START.filter(x=>!["driver_arriving","driver_arrived"].includes(x))}});
 
   const customerPopulateFields =
     role === "admin"
@@ -1305,7 +1300,7 @@ async function getMyRides({
   const driverPopulateFields =
     role === "admin"
       ? "name phone alternativePhone email profileImage driverProfile currentLocation isOnline isAvailable accountStatus isActive lastLoginAt lastSeenAt createdAt updatedAt"
-      : "name phone profileImage driverProfile currentLocation";
+      : "name phone profileImage driverProfile.vehicle driverProfile.legalName driverProfile.isApproved driverProfile.approvalStatus driverProfile.rating driverProfile.ratingCount driverProfile.completedRides currentLocation";
 
   const [
     bookings,
@@ -1428,16 +1423,7 @@ async function getRideById({
 async function getCustomerActiveRide(
   customerId
 ) {
-  return Booking.findOne({
-    customer: objectId(
-      customerId,
-      "Customer ID"
-    ),
-
-    status: {
-      $in: ACTIVE_RIDE_STATUSES
-    }
-  })
+  return Booking.findOne(lifecycle.activeForCustomer(objectId(customerId,"Customer ID")))
     .sort({
       createdAt: -1
     })
@@ -1447,23 +1433,14 @@ async function getCustomerActiveRide(
     )
     .populate(
       "driver",
-      "name phone profileImage driverProfile currentLocation"
+      "name phone profileImage driverProfile.vehicle driverProfile.legalName driverProfile.isApproved driverProfile.approvalStatus driverProfile.rating driverProfile.ratingCount driverProfile.completedRides currentLocation"
     );
 }
 
 async function getDriverActiveRide(
   driverId
 ) {
-  return Booking.findOne({
-    driver: objectId(
-      driverId,
-      "Driver ID"
-    ),
-
-    status: {
-      $in: ACTIVE_RIDE_STATUSES
-    }
-  })
+  return Booking.findOne(lifecycle.activeForDriver(objectId(driverId,"Driver ID")))
     .sort({
       createdAt: -1
     })
@@ -1473,7 +1450,7 @@ async function getDriverActiveRide(
     )
     .populate(
       "driver",
-      "name phone profileImage driverProfile currentLocation"
+      "name phone profileImage driverProfile.vehicle driverProfile.legalName driverProfile.isApproved driverProfile.approvalStatus driverProfile.rating driverProfile.ratingCount driverProfile.completedRides currentLocation"
     );
 }
 
@@ -1638,7 +1615,10 @@ async function findNearestDrivers({
           name: 1,
           phone: 1,
           profileImage: 1,
-          driverProfile: 1,
+          "driverProfile.vehicle":1,
+          "driverProfile.legalName":1,
+          "driverProfile.rating":1,
+          "driverProfile.isApproved":1,
           currentLocation: 1,
 
           distanceMeters: 1,
@@ -1760,7 +1740,10 @@ async function findNearbyBusyDriversForPreview({
           name: 1,
           phone: 1,
           profileImage: 1,
-          driverProfile: 1,
+          "driverProfile.vehicle":1,
+          "driverProfile.legalName":1,
+          "driverProfile.rating":1,
+          "driverProfile.isApproved":1,
           currentLocation: 1,
           currentRide: 1,
           isAvailable: 1,
@@ -1831,6 +1814,7 @@ async function dispatchRide({
     );
   }
 
+  if(!await Booking.exists({_id:booking._id,...lifecycle.notExpired()})) throw new RideServiceError("Ride request expired",409,"RIDE_REQUEST_UNAVAILABLE");
   const drivers =
     await findNearestDrivers({
       bookingId:
@@ -1880,7 +1864,7 @@ async function dispatchRide({
     booking.status =
       "searching_driver";
 
-    await booking.save();
+    if(!await Booking.findOneAndUpdate({_id:booking._id,driver:null,status:{$in:lifecycle.unaccepted},...lifecycle.notExpired()},{$set:{status:"searching_driver"}},{new:true}))throw new RideServiceError("Ride request changed",409,"RIDE_REQUEST_UNAVAILABLE");
 
     safeEmit(
       emitRideStatusUpdated,
@@ -1946,7 +1930,7 @@ async function dispatchRide({
       })
     );
 
-  await booking.save();
+  if(!await Booking.findOneAndUpdate({_id:booking._id,driver:null,status:{$in:lifecycle.unaccepted},...lifecycle.notExpired()},{$set:{status:"searching_driver",dispatchQueue:booking.dispatchQueue}},{new:true}))throw new RideServiceError("Ride request changed",409,"RIDE_REQUEST_UNAVAILABLE");
 
   for (
     const driver of drivers
@@ -2040,7 +2024,7 @@ async function dispatchRide({
 |--------------------------------------------------------------------------
 */
 
-async function acceptRide({
+async function acceptRideLegacy({
   bookingId,
   driverId
 }) {
@@ -2396,6 +2380,8 @@ async function markDriverArriving({
     );
   }
 
+  if(lifecycle.isUpcoming(booking)) throw new RideServiceError("Scheduled ride is not activated yet",409,"SCHEDULE_NOT_ACTIVE");
+  if(booking.fareStatus!=="fare_accepted") throw new RideServiceError("Final fare must be accepted",409,"FINAL_FARE_NOT_ACCEPTED");
   const finalFare = Number(
     booking.fare?.finalFare ||
       booking.finalFare ||
@@ -2433,7 +2419,7 @@ async function markDriverArriving({
       )
       .populate(
         "driver",
-        "name phone profileImage driverProfile currentLocation"
+        "name phone profileImage driverProfile.vehicle driverProfile.legalName driverProfile.isApproved driverProfile.approvalStatus driverProfile.rating driverProfile.ratingCount driverProfile.completedRides currentLocation"
       );
 
   safeEmit(
@@ -2502,7 +2488,6 @@ async function markDriverArrived({
 
         status: {
           $in: [
-            "accepted",
             "driver_arriving"
           ]
         }
@@ -2531,7 +2516,7 @@ async function markDriverArrived({
       )
       .populate(
         "driver",
-        "name phone profileImage driverProfile currentLocation"
+        "name phone profileImage driverProfile.vehicle driverProfile.legalName driverProfile.isApproved driverProfile.approvalStatus driverProfile.rating driverProfile.ratingCount driverProfile.completedRides currentLocation"
       );
 
   if (!booking) {
@@ -3426,17 +3411,7 @@ async function completeRide({
       );
   }
 
-  if (
-    finalFare !== null &&
-    Number.isFinite(
-      Number(finalFare)
-    ) &&
-    Number(finalFare) >= 0
-  ) {
-    update[
-      "fare.finalFare"
-    ] = Number(finalFare);
-  }
+  // Legacy clients may still send finalFare; ignore it. Accepted locked fare is authoritative.
 
   const booking =
     await Booking.findOneAndUpdate(
@@ -3467,7 +3442,7 @@ async function completeRide({
       )
       .populate(
         "driver",
-        "name phone profileImage driverProfile currentLocation"
+        "name phone profileImage driverProfile.vehicle driverProfile.legalName driverProfile.isApproved driverProfile.approvalStatus driverProfile.rating driverProfile.ratingCount driverProfile.completedRides currentLocation"
       );
 
   if (!booking) {
@@ -3775,11 +3750,7 @@ async function driverReleaseRide({
     }
   );
 
-  booking.expiresAt =
-    addMinutes(
-      new Date(),
-      DEFAULT_RIDE_EXPIRY_MINUTES
-    );
+  booking.expiresAt = lifecycle.expireAt(booking.bookingMode,booking.travelDate,booking.createdAt);
 
   await booking.save();
 
@@ -4005,19 +3976,14 @@ async function cancelRide({
     reason:
       text(reason),
 
-    charge:
-      Math.max(
-        Number(
-          cancellationCharge
-        ) || 0,
-        0
-      ),
+    charge: 0,
 
     cancelledAt:
       new Date()
   };
 
-  await booking.save();
+  const cancelled=await Booking.findOneAndUpdate({_id:booking._id,status:{$in:lifecycle.BEFORE_START},driver:booking.driver,paymentStatus:{$ne:"paid"}},{$set:{status:"cancelled",cancellation:booking.cancellation,platformCommissionPercent:0,platformCommissionAmount:0,driverPayableAmount:0,"fare.platformFee":0}},{new:true});
+  if(!cancelled)throw new RideServiceError("Ride changed; refresh before cancelling",409,"CANCELLATION_NOT_ALLOWED");
 
   if (assignedDriver) {
     await releaseDriver(
@@ -4051,7 +4017,7 @@ async function cancelRide({
   safeEmit(
     emitRideCancelled,
     {
-      booking,
+      booking:cancelled,
       cancelledBy,
       reason:
         booking.cancellation
@@ -4062,13 +4028,13 @@ async function cancelRide({
   safeEmit(
     emitRideStatusUpdated,
     {
-      booking,
+      booking:cancelled,
       status:
-        booking.status
+        cancelled.status
     }
   );
 
-  return booking;
+  return cancelled;
 }
 
 /*
@@ -4086,6 +4052,7 @@ async function sweepNoResponseRides({ now = new Date() } = {}) {
   const cutoff = new Date(now.getTime() - NO_RESPONSE_TIMEOUT_MS);
 
   const candidates = await Booking.find({
+    bookingMode:{$ne:"schedule"},
     driver: { $ne: null },
     status: { $in: ["accepted", "driver_assigned", "fare_offered", "negotiating"] },
     fareStatus: { $ne: "fare_accepted" },
@@ -4215,65 +4182,60 @@ async function sweepNoResponseRides({ now = new Date() } = {}) {
 |--------------------------------------------------------------------------
 */
 
-async function expireBooking(
-  bookingId
-) {
-  const booking =
-    await Booking.findOneAndUpdate(
-      {
-        _id: objectId(
-          bookingId,
-          "Booking ID"
-        ),
-
-        driver: null,
-
-        status: {
-          $in: [
-            "pending",
-            "searching_driver"
-          ]
-        },
-
-        expiresAt: {
-          $lte:
-            new Date()
-        }
-      },
-
-      {
-        $set: {
-          status:
-            "expired"
-        }
-      },
-
-      {
-        new: true
-      }
-    );
-
-  if (booking) {
-    safeEmit(
-      emitRideRequestCancelled,
-      {
-        booking,
-        reason:
-          "Ride request expired"
-      }
-    );
-
-    safeEmit(
-      emitRideStatusUpdated,
-      {
-        booking,
-        status:
-          "expired"
-      }
-    );
+// One-day lifetime only for unaccepted Ride Now or scheduled rides not started.
+async function expireBooking(bookingId,now=new Date()) {
+  const booking=await Booking.findOneAndUpdate({_id:objectId(bookingId,"Booking ID"),...lifecycle.dueForExpiration(now),paymentStatus:{$ne:"paid"}},{$set:{status:"expired",platformCommissionPercent:0,platformCommissionAmount:0,driverPayableAmount:0,"fare.platformFee":0,"cancellation.cancelledBy":"system","cancellation.reason":"Pickup window expired","cancellation.charge":0,"cancellation.cancelledAt":now}},{new:true});
+  if(booking){
+    if(booking.driver) await releaseDriver(booking.driver,booking._id);
+    safeEmit(emitRideRequestCancelled,{booking,reason:"Ride request expired"});
+    safeEmit(emitRideStatusUpdated,{booking,status:"expired"});
   }
-
   return booking;
+}
+
+async function sweepBookingLifecycle({now=new Date()}={}) {
+  const expired=await Booking.find({...lifecycle.dueForExpiration(now),paymentStatus:{$ne:"paid"}}).select("_id").limit(100);
+  for(const row of expired) await expireBooking(row._id,now);
+  const candidates=await Booking.find({bookingMode:"schedule",status:{$in:lifecycle.BEFORE_START},travelDate:{$gt:new Date(+now-lifecycle.DAY),$lte:new Date(+now+5*lifecycle.HOUR)}}).sort({travelDate:1}).limit(100);
+  for(const row of candidates) {
+    const remaining=+new Date(row.travelDate)-+now;
+    if(remaining>0){
+      const hour=remaining<=lifecycle.HOUR;
+      for(const role of ["customer","driver"]){
+        if(!row[role]) continue;
+        const key=role==="customer" ? (hour?"scheduleCustomer1hAt":"scheduleCustomer5hAt"):(hour?"scheduleDriver1hFor":"scheduleDriver5hFor");
+        const value=role==="customer"?now:row.driver;
+        const filter={_id:row._id,status:{$in:lifecycle.BEFORE_START},travelDate:row.travelDate,[role]:row[role],[key]:role==="customer"?null:{$ne:row.driver}};
+        const changed=await Booking.findOneAndUpdate(filter,{$set:{[key]:value}},{new:true});
+        if(changed){
+          const time=new Intl.DateTimeFormat("en-IN",{timeZone:"Asia/Kolkata",dateStyle:"medium",timeStyle:"short"}).format(new Date(changed.travelDate));
+          safePush(changed[role],{title:hour?"Scheduled pickup in less than one hour":"Scheduled ride reminder",body:`Your pickup is booked for ${time} IST.`,data:{type:"scheduled_ride_reminder",bookingId:String(changed._id),travelDate:new Date(changed.travelDate).toISOString(),hoursBefore:hour?1:5,role}});
+        }
+      }
+      continue;
+    }
+    if(!lifecycle.isUpcoming(row)) continue;
+    try{
+      await withActorLock("customer:"+String(row.customer),async()=>{
+        const activate=async()=>{
+          const fresh=await Booking.findOne({_id:row._id,bookingMode:"schedule",scheduleActivatedAt:null,status:{$in:lifecycle.BEFORE_START},driver:row.driver,travelDate:row.travelDate});
+          if(!fresh || await Booking.exists(lifecycle.activeForCustomer(row.customer,row._id)))return;
+          if(fresh.driver){
+            const driver=await User.findById(fresh.driver).select("currentRide");
+            if(!driver || (driver.currentRide && String(driver.currentRide)!==String(fresh._id)))return;
+            if(!driver.currentRide && !await markDriverBusy(fresh.driver,fresh._id))return;
+          }
+          const claimed=await Booking.findOneAndUpdate({_id:fresh._id,driver:fresh.driver,status:fresh.status,scheduleActivatedAt:null},{$set:{scheduleActivatedAt:now}},{new:true});
+          if(!claimed){if(fresh.driver)await releaseDriver(fresh.driver,fresh._id);return;}
+          safeEmit(emitRideStatusUpdated,{booking:claimed,status:claimed.status});
+          for(const role of ["customer","driver"])if(claimed[role])safePush(claimed[role],{title:"Scheduled pickup is ready",body:"Open your scheduled ride to continue.",data:{type:"scheduled_ride_activated",bookingId:String(claimed._id),role}});
+          if(!claimed.driver)await dispatchRide({bookingId:claimed._id}).catch(()=>{});
+        };
+        if(row.driver)await withActorLock("driver:"+String(row.driver),activate);else await activate();
+      });
+    }catch(error){if(error.code!=="RIDE_RESERVATION_BUSY")console.error("[ScheduledRide]",error.message);}
+  }
+  return {expired:expired.length,scanned:candidates.length};
 }
 
 /*
@@ -4480,7 +4442,20 @@ async function rateCustomer({
   return booking;
 }
 
-async function acceptRideAtomic({
+async function acceptRide(input) { return acceptRideDistributedSafe(input); }
+
+async function checkReservation(driverId,booking) {
+  if(!booking) throw new RideServiceError("Ride request unavailable",409,"RIDE_REQUEST_UNAVAILABLE");
+  if(booking.bookingMode!=="schedule") {
+    if(await Booking.exists(lifecycle.reserveFilter(driverId))) throw new RideServiceError("A scheduled ride reserves you within one hour.",409,"SCHEDULED_RIDE_RESERVED");
+  } else if(lifecycle.isUpcoming(booking)) {
+    const date=new Date(booking.travelDate);
+    if(await Booking.exists({driver:driverId,bookingMode:"schedule",_id:{$ne:booking._id},status:{$in:lifecycle.BEFORE_START},travelDate:{$gte:new Date(+date-lifecycle.HOUR),$lte:new Date(+date+lifecycle.HOUR)}}))
+      throw new RideServiceError("Another scheduled ride conflicts with this time.",409,"SCHEDULED_RIDE_CONFLICT");
+  }
+}
+
+async function acceptRideAtomicUnlocked({
   bookingId,
   driverId
 }) {
@@ -4502,26 +4477,19 @@ async function acceptRideAtomic({
       driverObjectId
     );
 
-  const busyDriver =
-    await markDriverBusy(
-      driverObjectId,
-      bookingObjectId
-    );
-
-  if (!busyDriver) {
-    throw new RideServiceError(
-      "Driver is no longer available",
-      409,
-      "DRIVER_NOT_AVAILABLE"
-    );
-  }
-
+  const candidate=await Booking.findOne({_id:bookingObjectId,driver:null,status:{$in:lifecycle.unaccepted},...lifecycle.notExpired()});
+  await checkReservation(driverObjectId,candidate);
+  const futureSchedule=lifecycle.isUpcoming(candidate) && +new Date(candidate.travelDate)>Date.now();
+  if(!futureSchedule && await Booking.exists(lifecycle.activeForCustomer(candidate.customer,candidate._id))) throw new RideServiceError("Customer already has an active ride",409,"ACTIVE_RIDE_EXISTS");
+  if(futureSchedule && !v113AcceptDriver?.driverProfile?.isApproved) throw new RideServiceError("Driver is not approved",403,"DRIVER_NOT_APPROVED");
+  // Reserve future assignment only; never mark the driver physically busy early.
+  if(futureSchedule && (!v113AcceptDriver.isOnline || !v113AcceptDriver.isAvailable || v113AcceptDriver.currentRide)) throw new RideServiceError("Driver not available",409,"DRIVER_NOT_AVAILABLE");
+  const busyDriver=futureSchedule ? v113AcceptDriver : await markDriverBusy(driverObjectId,bookingObjectId);
+  if(!busyDriver) throw new RideServiceError("Driver is no longer available",409,"DRIVER_NOT_AVAILABLE");
   try {
-    const now =
-      new Date();
-
-    const booking =
-      await Booking.findOneAndUpdate(
+    const now = new Date();
+    const photo=(v113AcceptDriver?.driverProfile?.documents||[]).find(d=>d.documentType==="vehicle_photo"&&d.verificationStatus==="verified"&&d.documentUrl);
+    const booking = await Booking.findOneAndUpdate(
         {
           _id:
             bookingObjectId,
@@ -4541,6 +4509,7 @@ async function acceptRideAtomic({
               driverObjectId
           },
 
+          $and: [lifecycle.notExpired(now)],
           /* V113 ADD-ONLY: SUV / Traveller booking only for matching driver */
           ...v113BookingVehicleQueryForDriver(
             v113AcceptDriver
@@ -4585,6 +4554,8 @@ async function acceptRideAtomic({
 
             acceptedAt:
               now,
+            ...(candidate.bookingMode==="schedule" && !futureSchedule ? {scheduleActivatedAt:now}:{}),
+            vehiclePhotoDocumentId:photo?._id||null,verifiedVehiclePhotoAvailable:Boolean(photo),
 
             fareStatus:
               "not_offered",
@@ -4625,10 +4596,7 @@ async function acceptRideAtomic({
       );
 
     if (!booking) {
-      await releaseDriver(
-        driverObjectId,
-        bookingObjectId
-      );
+      if(!futureSchedule) await releaseDriver(driverObjectId,bookingObjectId);
 
       throw new RideServiceError(
         "Ride request ab kisi aur driver ne accept kar li ya expire ho gayi",
@@ -4722,10 +4690,7 @@ async function acceptRideAtomic({
         populated
     };
   } catch (error) {
-    await releaseDriver(
-      driverObjectId,
-      bookingObjectId
-    );
+    if(!futureSchedule) await releaseDriver(driverObjectId,bookingObjectId);
 
     throw error;
   }
@@ -4740,6 +4705,12 @@ async function acceptRideAtomic({
 | Redis unavailable ho to lock helper fallback permission deta hai.
 |--------------------------------------------------------------------------
 */
+async function acceptRideAtomic(input){
+  const candidate=await Booking.findById(input.bookingId).select("customer");
+  if(!candidate)throw new RideServiceError("Ride request unavailable",409,"RIDE_REQUEST_UNAVAILABLE");
+  return withActorLock("customer:"+String(candidate.customer),()=>withActorLock("driver:"+String(input.driverId),()=>acceptRideAtomicUnlocked(input)));
+}
+
 async function acceptRideDistributedSafe({
   bookingId,
   driverId
@@ -4873,6 +4844,7 @@ module.exports = {
 
   expireDriverRequests,
   expireBooking,
+  sweepBookingLifecycle,
 
   // V62 ADD-ONLY: server-authoritative 10 minute no-response auto cancel.
   sweepNoResponseRides,

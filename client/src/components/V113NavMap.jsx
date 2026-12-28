@@ -1,29 +1,12 @@
 import { LOCATION_FOCUS_ZOOM } from "../mapZoom";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import L from "leaflet";
 import { useMap } from "react-leaflet";
 import { hrgGetMapType, hrgSetMapType } from "../v102GoogleBase";
 
-/*
-|--------------------------------------------------------------------------
-| V113 ADD-ONLY: Ola / Uber style navigation map
-|--------------------------------------------------------------------------
-| Put inside any <MapContainer> that already has <V104LiveCar />.
-|
-| - Navigation mode: car hamesha screen par seedhi UPAR ki taraf; mod par
-|   car nahi, MAP ghoomta hai (map ko car ki direction ke ulta rotate).
-| - Zoom 18, camera car ke saath chalta hai (car beech me rehti hai).
-| - Satellite (road names ke saath) default + Road / Terrain toggle.
-| - ETA chip: "Driver 4 min door" / "Drop tak 12 min".
-| - Road names Google layer me neeche hain, car Leaflet layer me upar —
-|   isliye koi naam kabhi car ko cover nahi karta.
-|
-| Rotation: Leaflet container ko ek bada square (screen ka diagonal) bana
-| kar ghumate hain, parent overflow hidden hai — isliye kone kabhi khaali
-| nahi dikhte. Buttons parent me hain, wo nahi ghoomte.
-|--------------------------------------------------------------------------
-*/
-
+// North-up navigation keeps every Google/Leaflet label upright and the map
+// rectangular. The single V104 marker rotates to the GPS travel bearing.
 const NAV_ZOOM = LOCATION_FOCUS_ZOOM;
 const STYLE_ID = "hrg-v113-nav-style";
 
@@ -43,20 +26,7 @@ function ensureStyle() {
       overflow: hidden !important;
     }
     div.leaflet-container.leaflet-container.hrg-v113-nav {
-      position: absolute !important;
-      left: var(--hrg-v113-left, 0px) !important;
-      top: var(--hrg-v113-top, 0px) !important;
-      width: var(--hrg-v113-size, 100%) !important;
-      height: var(--hrg-v113-size, 100%) !important;
-      min-height: var(--hrg-v113-size, 100%) !important;
-      max-width: none !important;
-      max-height: none !important;
-      margin: 0 !important;
-      border-radius: 0 !important;
-      transform: rotate(var(--hrg-v113-rot, 0deg)) !important;
-      transform-origin: 50% 50% !important;
-      transition: transform 0.7s linear !important;
-      will-change: transform;
+      transform: none !important;
     }
     div.leaflet-container.hrg-v113-nav .leaflet-control-container {
       display: none !important;
@@ -140,13 +110,16 @@ export default function V113NavMap({
   active = false,
   etaTitle = "",
   etaSub = "",
-  defaultNav = true
+  defaultNav = true,
+  overviewPositions = []
 }) {
   const map = useMap();
   const [parentEl, setParentEl] = useState(null);
   const [navOn, setNavOn] = useState(Boolean(defaultNav));
   const [mapType, setMapType] = useState(() => hrgGetMapType());
   const saved = useRef(null);
+  const overview = useRef(overviewPositions);
+  overview.current = overviewPositions;
 
   const navActive = Boolean(active && navOn);
 
@@ -177,111 +150,62 @@ export default function V113NavMap({
 
     map.__v113NavActive = true;
 
-    const layout = () => {
-      const width = parent.clientWidth || container.clientWidth || 300;
-      const height = parent.clientHeight || container.clientHeight || 255;
-      const size = Math.ceil(Math.sqrt(width * width + height * height)) + 4;
-      container.style.setProperty("--hrg-v113-size", `${size}px`);
-      container.style.setProperty("--hrg-v113-left", `${Math.round((width - size) / 2)}px`);
-      container.style.setProperty("--hrg-v113-top", `${Math.round((height - size) / 2)}px`);
-      try {
-        map.invalidateSize({ pan: false, animate: false });
-      } catch {
-        /* ignore */
-      }
-      const car = map.__hrgCarLatLng;
-      if (car) {
-        try {
-          map.setView(car, map.getZoom() || NAV_ZOOM, { animate: false });
-        } catch {
-          /* ignore */
-        }
-      }
-    };
-
-    const rotate = (rotation) => {
-      const value = Number(rotation);
-      if (!Number.isFinite(value)) return;
-      container.style.setProperty("--hrg-v113-rot", `${-value}deg`);
-    };
-
-    saved.current = {
-      dragging: map.dragging?.enabled?.() ?? true,
-      zoom: map.getZoom?.()
-    };
-
+    saved.current = { dragging: map.dragging?.enabled?.() ?? true };
     container.classList.add("hrg-v113-nav");
-    rotate(map.__hrgCarRotation || 0);
-    layout();
+    try { map.dragging?.disable?.(); } catch {}
 
-    try {
-      map.dragging?.disable?.();
-    } catch {
-      /* ignore */
-    }
-
-    const car = map.__hrgCarLatLng;
-    try {
-      map.setView(car || map.getCenter(), NAV_ZOOM, { animate: false });
-    } catch {
-      /* ignore */
-    }
-
-    const onMove = (event) => {
-      const latlng = event?.detail?.latlng;
-      if (!latlng) return;
+    // Marker animation continues at display frame rate. Camera movement is
+    // throttled and only pans when needed, so Google tiles aren't redrawn
+    // for every marker frame and scrolling stays responsive.
+    let lastCameraAt = 0;
+    const followCar = (point, force = false) => {
+      if (!point) return;
+      const now = performance.now();
+      if (!force && now - lastCameraAt < 120) return;
       try {
-        map.setView(latlng, map.getZoom() || NAV_ZOOM, { animate: false });
-      } catch {
-        /* ignore */
-      }
+        const zoom = force ? NAV_ZOOM : map.getZoom();
+        const pixel = map.project(point, zoom);
+        const center = map.unproject(L.point(pixel.x, pixel.y - map.getSize().y * 0.18), zoom);
+        if (!force && map.latLngToContainerPoint(center).distanceTo(map.getSize().divideBy(2)) < 8) return;
+        if (map.getZoom() !== zoom) map.setView(center, zoom, { animate: false });
+        else map.panTo(center, { animate: false });
+        lastCameraAt = now;
+      } catch {}
     };
 
-    const onRotation = (event) => rotate(event?.detail?.rotation);
-
+    const layout = () => {
+      try { map.invalidateSize({ pan: false, animate: false }); } catch {}
+      followCar(map.__hrgCarLatLng, true);
+    };
+    layout();
+    const onMove = (event) => followCar(event?.detail?.latlng);
     container.addEventListener("hrg:car-move", onMove);
-    container.addEventListener("hrg:car-rotation", onRotation);
-
-    let observer = null;
-    try {
-      if (typeof ResizeObserver === "function") {
-        observer = new ResizeObserver(() => layout());
-        observer.observe(parent);
-      }
-    } catch {
-      observer = null;
+    let observer;
+    if (typeof ResizeObserver === "function") {
+      observer = new ResizeObserver(layout);
+      observer.observe(parent);
     }
     window.addEventListener("resize", layout);
-
     return () => {
       container.removeEventListener("hrg:car-move", onMove);
-      container.removeEventListener("hrg:car-rotation", onRotation);
       window.removeEventListener("resize", layout);
-      try {
-        observer?.disconnect();
-      } catch {
-        /* ignore */
-      }
+      observer?.disconnect();
       container.classList.remove("hrg-v113-nav");
-      container.style.removeProperty("--hrg-v113-rot");
-      container.style.removeProperty("--hrg-v113-size");
-      container.style.removeProperty("--hrg-v113-left");
-      container.style.removeProperty("--hrg-v113-top");
       map.__v113NavActive = false;
       try {
         if (saved.current?.dragging !== false) map.dragging?.enable?.();
-      } catch {
-        /* ignore */
-      }
-      window.setTimeout(() => {
-        try {
-          map.invalidateSize({ pan: false, animate: false });
-        } catch {
-          /* ignore */
-        }
-      }, 60);
+        map.invalidateSize({ pan: false, animate: false });
+      } catch {}
     };
   }, [map, navActive]);
+
+  useEffect(() => {
+    if (!active || navOn) return;
+    const points = [...overview.current, map.__hrgCarLatLng].filter(Boolean);
+    if (points.length >= 2) {
+      try { map.fitBounds(points, { padding: [32, 32], maxZoom: NAV_ZOOM, animate: false }); } catch {}
+    }
+  }, [map, active, navOn]);
 
   if (!parentEl) return null;
 

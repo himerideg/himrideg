@@ -1148,6 +1148,8 @@ async function retrySettlement(req, res) {
       });
     }
 
+    if(booking.payment?.gateway==="driver_upi") return res.status(409).json({success:false,code:"DIRECT_RECEIPT_REVIEW_REQUIRED",message:"Direct driver receipt does not use gateway payout; inspect internal settlement before retry."});
+
     // REAL_MONEY_MODE uses internal wallet ledger + RazorpayX withdrawal.
     // Legacy Razorpay Route direct-transfer retry yahan run karna driver ko
     // double payout de sakta hai, isliye endpoint preserve karke safe adapter.

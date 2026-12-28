@@ -131,6 +131,7 @@ async function settleRidePayment(bookingOrId) {
     return Booking.findById(bookingId);
   }
 
+  let walletMutationAttempted=false;
   try {
     const driverId = locked.driver?._id || locked.driver;
     if (!driverId) throw new Error("Booking me assigned driver nahi hai");
@@ -143,7 +144,7 @@ async function settleRidePayment(bookingOrId) {
     | 0-15 km = 8%, 15 km se zyada = 5%.
     */
     const fare = money(
-      locked.finalFare ?? locked.fare?.finalFare ?? 0
+      Number(locked.finalFare) > 0 ? locked.finalFare : locked.fare?.finalFare ?? 0
     );
     const commissionData = commissionBreakdown(fare, locked);
     const commissionPercent = commissionData.commissionPercent;
@@ -163,7 +164,7 @@ async function settleRidePayment(bookingOrId) {
 
     let updatedDriver;
 
-    if (locked.paymentMethod === "online") {
+    if (locked.paymentMethod === "online" && locked.payment?.gateway !== "driver_upi") {
       const driver = await User.findOne({ _id: driverId, role: "driver" });
       if (!driver) throw new Error("Driver wallet nahi mila");
 
@@ -179,6 +180,7 @@ async function settleRidePayment(bookingOrId) {
       const recoveredDue = Math.min(oldCommissionDue, driverEarning);
       const walletCredit = money(driverEarning - recoveredDue);
 
+      walletMutationAttempted=true;
       updatedDriver = await User.findOneAndUpdate(
         { _id: driverId, role: "driver" },
         {
@@ -228,6 +230,7 @@ async function settleRidePayment(bookingOrId) {
       const commissionDebit = Math.min(currentBalance, commission);
       const due = money(commission - commissionDebit);
 
+      walletMutationAttempted=true;
       updatedDriver = await User.findOneAndUpdate(
         { _id: driverId, role: "driver" },
         {
@@ -253,7 +256,8 @@ async function settleRidePayment(bookingOrId) {
         pendingAfter: money(updatedDriver.wallet?.pendingAmount),
         cashCommissionDueAfter: money(updatedDriver.wallet?.cashCommissionDue),
         referenceId: String(locked._id),
-        description: `Cash ride net earning ₹${driverEarning.toFixed(2)}`
+        description: `${locked.payment?.gateway === "driver_upi" ? "Direct UPI" : "Cash"} ride net earning ₹${driverEarning.toFixed(2)}`,
+        metadata: { moneyMode: locked.payment?.gateway === "driver_upi" ? "direct_driver_upi" : "cash", fare, commission }
       });
 
       if (commissionDebit > 0) {
@@ -296,9 +300,11 @@ async function settleRidePayment(bookingOrId) {
 
     return locked;
   } catch (error) {
-    await Booking.findByIdAndUpdate(bookingId, {
-      $set: { walletSettlementStatus: "not_settled" }
-    });
+    // Once an increment was attempted, never reopen the lock automatically:
+    // an ambiguous network error could mean Mongo already applied the money.
+    // Retain settling/settled and let reconciliation inspect the unique ledgers.
+    if(!walletMutationAttempted) await Booking.updateOne({_id:bookingId,walletSettlementStatus:"settling"},{$set:{walletSettlementStatus:"not_settled"}});
+    else await Booking.updateOne({_id:bookingId,walletSettlementStatus:"settling"},{$set:{settlementReviewRequired:true}});
     throw error;
   }
 }

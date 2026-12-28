@@ -46,6 +46,10 @@ const router =
 router.use(protect);
 router.use(allowRoles("driver"));
 
+const driverTerms = require("../controllers/driverTermsController");
+router.get("/terms", driverTerms.getTerms);
+router.post("/terms/accept", driverTerms.acceptTerms);
+
 /*
 |--------------------------------------------------------------------------
 | Dashboard
@@ -283,6 +287,8 @@ router.post(
   walletController
     .addPayoutMethod
 );
+
+router.post("/wallet/payout-methods/:methodId/qr",require("../controllers/driverQrUploadController").uploadDriverQr);
 
 router.patch(
   "/wallet/payout-methods/:methodId/primary",

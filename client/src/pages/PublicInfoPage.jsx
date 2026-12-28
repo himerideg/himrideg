@@ -648,10 +648,14 @@ function PublicInfoPage() {
   }, [language, page]);
 
   const toggleLanguage = () => {
+    // V90_PUBLIC_LANGUAGE_EVENT — English -> हिन्दी -> Hinglish, shared with the provider
     setLanguage((current) => {
-      const next = current === "en" ? "hi" : "en";
+      const stored = localStorage.getItem("himrideg_home_language");
+      const active = stored === "hinglish" ? "hinglish" : current;
+      const next = active === "en" ? "hi" : active === "hi" ? "hinglish" : "en";
       localStorage.setItem("himrideg_home_language", next);
-      return next;
+      window.dispatchEvent(new CustomEvent("himrideg:language-change", { detail: { language: next } }));
+      return next === "hi" ? "hi" : "en";
     });
   };
 

@@ -101,12 +101,16 @@ function userStatusOf(user) {
   return "active";
 }
 
+function deletedUserMarker(user) {
+  return { _id: user._id, role: user.role, name: "Deleted user", status: "deleted", accountStatus: "deleted" };
+}
+
 function statusFilter(status) {
   switch (String(status || "").toLowerCase()) {
     case "active":
       return { accountStatus: { $nin: ["blocked", "deleted", "suspended"] }, isBlocked: { $ne: true }, isActive: { $ne: false } };
     case "blocked":
-      return { $or: [{ accountStatus: "blocked" }, { isBlocked: true }] };
+      return { accountStatus: { $ne: "deleted" }, $or: [{ accountStatus: "blocked" }, { isBlocked: true }] };
     case "deleted":
       return { accountStatus: "deleted" };
     case "online":
@@ -116,7 +120,7 @@ function statusFilter(status) {
     case "approved":
       return { "driverProfile.approvalStatus": "approved", accountStatus: { $ne: "deleted" } };
     default:
-      return {};
+      return { accountStatus: { $ne: "deleted" } };
   }
 }
 
@@ -165,14 +169,14 @@ async function getSummary(req, res, next) {
       commissionToday
     ] = await Promise.all([
       User.countDocuments({ role: "customer", accountStatus: { $ne: "deleted" } }),
-      User.countDocuments({ role: "customer", $or: [{ accountStatus: "blocked" }, { isBlocked: true }] }),
+      User.countDocuments({ role: "customer", accountStatus: { $ne: "deleted" }, $or: [{ accountStatus: "blocked" }, { isBlocked: true }] }),
       User.countDocuments({ role: "customer", accountStatus: "deleted" }),
-      User.countDocuments({ role: "customer", createdAt: { $gte: today } }),
+      User.countDocuments({ role: "customer", accountStatus: { $ne: "deleted" }, createdAt: { $gte: today } }),
       User.countDocuments({ role: "driver", accountStatus: { $ne: "deleted" } }),
       User.countDocuments({ role: "driver", "driverProfile.approvalStatus": "approved", accountStatus: { $ne: "deleted" } }),
       User.countDocuments({ role: "driver", "driverProfile.approvalStatus": { $in: ["not_submitted", "pending"] }, accountStatus: { $ne: "deleted" } }),
       User.countDocuments({ role: "driver", isOnline: true, accountStatus: { $ne: "deleted" } }),
-      User.countDocuments({ role: "driver", $or: [{ accountStatus: "blocked" }, { isBlocked: true }] }),
+      User.countDocuments({ role: "driver", accountStatus: { $ne: "deleted" }, $or: [{ accountStatus: "blocked" }, { isBlocked: true }] }),
       User.countDocuments({ role: "driver", accountStatus: "deleted" }),
       Booking.countDocuments({ createdAt: { $gte: today } }),
       Booking.countDocuments({ status: "completed", completedAt: { $gte: today } }),
@@ -234,7 +238,7 @@ async function listUsers(req, res, next) {
     const complaintMap = new Map(complaintCounts.map((row) => [String(row._id), row]));
     const rideMap = new Map(rideCounts.map((row) => [String(row._id), row]));
 
-    const rows = users.map((user) => ({
+    const rows = users.map((user) => userStatusOf(user) === "deleted" ? deletedUserMarker(user) : ({
       _id: user._id,
       name: user.name,
       phone: user.phone,
@@ -284,6 +288,11 @@ async function exportUsers(req, res, next) {
 
     const lines = [header.join(",")];
     users.forEach((user) => {
+      if (userStatusOf(user) === "deleted") {
+        const marker = ["Deleted user", "", "", "deleted", ...Array(header.length - 4).fill("")];
+        lines.push(marker.map(csvCell).join(","));
+        return;
+      }
       const base = [user.name, user.phone, user.email || "", userStatusOf(user)];
       const row = role === "driver"
         ? [
@@ -325,6 +334,7 @@ async function getUserOverview(req, res, next) {
       .lean();
     if (!user) return res.status(404).json({ success: false, message: "User nahi mila" });
 
+    if (userStatusOf(user) === "deleted") return res.status(200).json({ success: true, data: { user: deletedUserMarker(user), stats: {}, recentRides: [], complaints: [], deletionRequests: [] } });
     const isDriver = user.role === "driver";
     const rideMatch = isDriver ? { driver: user._id } : { customer: user._id };
 
@@ -846,5 +856,5 @@ module.exports = {
   rejectDeletion,
   adminDeleteUser,
   // exported for tests
-  _internal: { deletionBlockersFor, anonymizeUser, userStatusOf, buildUserQuery }
+  _internal: { deletionBlockersFor, anonymizeUser, userStatusOf, buildUserQuery, deletedUserMarker, statusFilter }
 };

@@ -21,6 +21,7 @@ async function tick() {
 
   try {
     const result = await rideService.sweepNoResponseRides();
+    await rideService.sweepBookingLifecycle();
 
     if (result?.cancelled > 0) {
       console.log(

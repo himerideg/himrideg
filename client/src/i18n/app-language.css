@@ -53,3 +53,63 @@
     font-size: 12px;
   }
 }
+
+
+/* V85_COMPACT_LANGUAGE_BUTTON
+   Keep the language control available without covering dashboard profile/actions.
+   It stays a small globe button and expands only on hover/focus. */
+.appLanguageToggle {
+  right: 4px;
+  width: 42px;
+  min-width: 42px;
+  max-width: 42px;
+  padding-left: 0;
+  padding-right: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.appLanguageToggle strong {
+  width: 0;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+}
+
+.appLanguageToggle:hover,
+.appLanguageToggle:focus-visible {
+  width: auto;
+  min-width: 42px;
+  max-width: 118px;
+  padding-left: 10px;
+  padding-right: 10px;
+  gap: 7px;
+  transform: none;
+}
+
+.appLanguageToggle:hover strong,
+.appLanguageToggle:focus-visible strong {
+  width: auto;
+  max-width: 74px;
+  opacity: 1;
+}
+
+@media (max-width: 700px) {
+  .appLanguageToggle {
+    right: 3px;
+    width: 36px;
+    min-width: 36px;
+    max-width: 36px;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .appLanguageToggle:hover,
+  .appLanguageToggle:focus-visible {
+    width: auto;
+    min-width: 36px;
+    max-width: 108px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+}

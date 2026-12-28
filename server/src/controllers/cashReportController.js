@@ -3,7 +3,7 @@ const { freeDriverSeat } = require("../services/driverIndependentReleaseService"
 const { emitCustomerEvent, emitDriverEvent } = require("../services/socketEventService");
 
 const idOf = value => String(value?._id || value || "");
-const fareOf = booking => Number(booking.finalFare ?? booking.fare?.finalFare ?? 0);
+const fareOf = booking => Number(Number(booking.finalFare)>0?booking.finalFare:booking.fare?.finalFare??0);
 const paid = booking => booking.paymentStatus === "paid";
 const pendingOnline = booking => Boolean(booking.razorpayOrderId ||
   ["driver_upi", "razorpay"].includes(booking.payment?.gateway));

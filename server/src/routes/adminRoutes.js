@@ -78,6 +78,9 @@ router.get("/app-releases", appReleases.listReleases);
 router.put("/app-releases/:appRole", appReleases.saveRelease);
 router.post("/app-releases/:appRole/notify", appReleases.notifyRelease);
 
+router.get("/drivers/:driverId/payout-methods/:methodId/qr",require("../controllers/driverQrUploadController").reviewDriverQr);
+router.get("/drivers/:driverId/payout-methods",require("../controllers/verifiedRideMediaController").listPayouts);
+router.patch("/drivers/:driverId/payout-methods/:methodId/verify",require("../controllers/verifiedRideMediaController").verifyPayout);
 router.get("/commission", commissionAdmin.getCommissionSettings);
 router.put("/commission", commissionAdmin.saveCommissionSettings);
 router.post("/commission/preview", commissionAdmin.previewCommission);

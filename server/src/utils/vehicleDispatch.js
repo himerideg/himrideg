@@ -14,7 +14,7 @@
 |--------------------------------------------------------------------------
 */
 
-const FOUR_SEATER_TYPES = ["hatchback", "sedan", "other", "bike", "", null];
+const FOUR_SEATER_TYPES = ["hatchback", "sedan", "other", "", null];
 const SIX_SEATER_TYPES = ["suv"];
 const TRAVELLER_TYPES = ["traveller"];
 
@@ -65,10 +65,11 @@ function driverVehicleQueryForBooking(bookingVehicleType) {
     return { "driverProfile.vehicle.vehicleType": { $in: TRAVELLER_TYPES } };
   }
 
-  /* normal booking: every driver that is NOT suv / traveller */
+  if(category==="bike")return {"driverProfile.vehicle.vehicleType":"bike"};
+  /* 4+1 booking: no SUV, Traveller, or bike. */
   return {
     "driverProfile.vehicle.vehicleType": {
-      $nin: [...SIX_SEATER_TYPES, ...TRAVELLER_TYPES]
+      $in: FOUR_SEATER_TYPES
     }
   };
 }
@@ -87,9 +88,8 @@ function bookingVehicleQueryForDriver(driverVehicleType) {
     return { vehicleType: { $in: TRAVELLER_TYPES } };
   }
 
-  return {
-    vehicleType: { $nin: [...SIX_SEATER_TYPES, ...TRAVELLER_TYPES] }
-  };
+  if(category==="bike")return {vehicleType:"bike"};
+  return {vehicleType:{$in:FOUR_SEATER_TYPES}};
 }
 
 function driverCanTakeBooking(driverVehicleType, bookingVehicleType) {
@@ -98,7 +98,8 @@ function driverCanTakeBooking(driverVehicleType, bookingVehicleType) {
 
   if (bookingCategory === "suv") return driverCategory === "suv";
   if (bookingCategory === "traveller") return driverCategory === "traveller";
-  return driverCategory !== "suv" && driverCategory !== "traveller";
+  if(bookingCategory==="bike") return driverCategory==="bike";
+  return FOUR_SEATER_TYPES.includes(driverCategory);
 }
 
 /* Model name -> category (custom names fall back to the chosen category). */
